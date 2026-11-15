@@ -5,6 +5,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LookupTest {
+    @Test fun pickupSearchKeepsPhoneSuffixesAndMatchesLongReceiptsExactly() {
+        val orders = listOf(
+            Order("26-490", "A", "2025550103", "", ready = true),
+            Order("123456", "B", "2025550103", "", ready = true),
+            Order("1234567", "C", "2025550199", "", ready = true)
+        )
+        assertEquals(setOf("26-490", "123456"), Lookup.find(Lookup.pickupQuery("0103"), orders).map { it.receipt }.toSet())
+        for (receipt in orders.map { it.receipt }) {
+            assertEquals(listOf(receipt), Lookup.find(Lookup.pickupQuery(Lookup.plainReceipt(receipt)), orders).map { it.receipt })
+        }
+    }
+
     // Shape of the real "All Receipts" tab; names and phones made up.
     private val rows = listOf(
         listOf("Date", "Receipt #", "Total", "Payment Type", "Account", "Description", "Customer", "D", "Phone", "P", "M.T."),

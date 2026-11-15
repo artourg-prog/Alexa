@@ -2,6 +2,12 @@ package com.tailorshop.counter
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.PendingIntent
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.SystemClock
+import android.view.WindowManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -48,6 +54,31 @@ class TouchActivity : Activity() {
     private var lastMale = false
     private var waitingUtterance: Pair<String, Boolean>? = null // asked for before the engine was ready: spoken on init
     private var utterance = 0
+    private val boardIdle = BoardIdleClock(SystemClock::elapsedRealtime)
+    private var boardSession = false
+    private val boardCheck = object : Runnable {
+        override fun run() {
+            if (!boardSession || !resumed || destroyed) return
+            val remaining = boardIdle.remaining()
+            if (remaining > 0) {
+                main.postDelayed(this, remaining)
+                return
+            }
+            if (!hasWindowFocus() || tts?.isSpeaking == true) {
+                main.postDelayed(this, 3000)
+                return
+            }
+            web.evaluateJavascript("window.counterCanReturn && window.counterCanReturn()") { safe ->
+                if (!boardSession || !resumed || destroyed) return@evaluateJavascript
+                if (safe == "true" && boardIdle.remaining() == 0L && hasWindowFocus() && tts?.isSpeaking != true) {
+                    returnToBoard()
+                } else {
+                    main.removeCallbacks(this)
+                    main.postDelayed(this, maxOf(3000, boardIdle.remaining()))
+                }
+            }
+        }
+    }
     private val ticker = object : Runnable {
         override fun run() {
             if (!resumed) return
@@ -82,6 +113,7 @@ class TouchActivity : Activity() {
         web.addJavascriptInterface(Bridge(), "Sofia")
         setContentView(web)
         web.loadUrl("file:///android_asset/counter.html")
+        acceptBoardLaunch(intent)
         // 0.56 dropped every announcement asked for before the engine finished starting, and never noticed engine or
         // voice errors (silent on the owner's phone, 11-02). Now: spoken on init, played as assistant speech (the same
         // audio usage as Sofia's chimes), and an engine/voice error or muted media is shown under the spoken text.
@@ -107,6 +139,49 @@ class TouchActivity : Activity() {
         super.onResume(); resumed = true; Wake.clear(this)
         TabletBars.hide(window)
         main.removeCallbacks(ticker); main.post(ticker)
+        restartBoardIdle()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        acceptBoardLaunch(intent)
+        restartBoardIdle()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        restartBoardIdle()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun acceptBoardLaunch(intent: Intent) {
+        val marker = intent.getParcelableExtra<PendingIntent>("com.tailoring24.activeorders.RETURN")
+        boardSession = TabletBars.applies(android.os.Build.MODEL) && marker?.creatorPackage == "com.tailoring24.activeorders" &&
+            packageManager.checkSignatures(packageName, "com.tailoring24.activeorders") == PackageManager.SIGNATURE_MATCH
+        if (boardSession) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun restartBoardIdle() {
+        main.removeCallbacks(boardCheck)
+        if (boardSession && resumed) {
+            boardIdle.touch()
+            main.postDelayed(boardCheck, boardIdle.remaining())
+        }
+    }
+
+    private fun returnToBoard() {
+        val target = Intent().setClassName("com.tailoring24.activeorders", "com.tailoring24.activeorders.OrdersActivity")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        boardSession = false
+        intent.removeExtra("com.tailoring24.activeorders.RETURN")
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        try {
+            startActivity(target)
+        } catch (_: ActivityNotFoundException) {
+            // A missing board leaves the current Sofia screen open.
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -114,7 +189,7 @@ class TouchActivity : Activity() {
     }
 
     override fun onPause() {
-        resumed = false; main.removeCallbacks(ticker); tts?.stop()
+        resumed = false; main.removeCallbacks(ticker); main.removeCallbacks(boardCheck); tts?.stop()
         // Unfinished saved work / pickup taps keep going in the background (screen off, app closed, restart).
         if (QueueJob.unfinished(finishes, pickups)) QueueJob.schedule(this)
         super.onPause()
@@ -151,8 +226,14 @@ class TouchActivity : Activity() {
                     reply(id, JSONObject().put("ok", true).put("problem", problem ?: ""))
                 }
                 "settings" -> main.post { settings(); reply(id, JSONObject().put("ok", true)) }
-                "load" -> reply(id, JSONObject().put("ok", true).put("workers", JSONArray(finishes.workers()))
-                    .put("finishConfigured", finishes.configured()).put("pickupConfigured", pickups.configured()))
+                "load" -> {
+                    if (TabletBars.applies(android.os.Build.MODEL) && !finishes.hasWorkerConfig()) {
+                        reads.execute {
+                            runCatching { Updater.tabletFinishConfig(this@TouchActivity)?.let(finishes::installTabletConfig) }
+                            replyWithWorkers(id)
+                        }
+                    } else replyWithWorkers(id)
+                }
                 "find", "report" -> { val asked = ListReads.monotonic(); reads.execute {
                     try { lookup(id, action, body.optString("number"), asked) }
                     catch (_: Exception) {
@@ -186,6 +267,11 @@ class TouchActivity : Activity() {
         }
     }
 
+    private fun replyWithWorkers(id: String) {
+        reply(id, JSONObject().put("ok", true).put("workers", JSONArray(finishes.workers()))
+            .put("finishConfigured", finishes.configured()).put("pickupConfigured", pickups.configured()))
+    }
+
     private val index get() = lists.index
 
     /** The SM-T820 has no sheet key: it reads the list with its own restricted account, and only if the owner gave that account
@@ -207,16 +293,18 @@ class TouchActivity : Activity() {
 
     private fun lookup(id: String, action: String, value: String, asked: Long) {
         val number = Lookup.plainReceipt(value)
-        if (action == "find" && !number.matches(Regex("[0-9]{4}"))) { reply(id, error("Enter the last four phone digits.")); return }
-        if (action == "report" && !number.matches(Regex("[0-9]{3,9}"))) { reply(id, error("Enter a receipt number.")); return }
+        if (!number.matches(Regex("[0-9]{3,9}"))) {
+            reply(id, error(if (action == "find") "Enter a receipt number or the last four phone digits." else "Enter a receipt number."))
+            return
+        }
         // Always read now (owner 11-08): a number already in the copy used to be answered from a copy up to a minute old.
         runCatching { refreshLists(asked) }
         if (action == "find" && noAccess()) { logMiss(number, FindLog.NO_ACCESS); reply(id, error("This device has no access to the orders list, so nothing was searched.")); return }
         if (action == "find" && loadedAt == 0L) { logMiss(number, FindLog.NO_ANSWER); reply(id, error("Orders not loaded. Connect to the internet and try again.")); return }
         // An order already tapped Picked up stays visible with its pickup state (0.53 hid it, so a listed order could
         // answer "No matching receipt" while its tap was waiting or settled; owner report 11-01, last four 5502).
-        fun search() = Lookup.find(if (action == "find") Query.Last4(number) else Query.Receipt(number), orders)
-        val results = search()
+        val query = if (action == "find") Lookup.pickupQuery(number) else Query.Receipt(number)
+        val results = Lookup.find(query, orders)
         // A miss is only an answer when the list is fresh: if the read failed, say so instead of a false
         // "no matching receipt" from an old copy (the 0.41 rule).
         if (action == "find" && results.isEmpty() && offline) {
@@ -227,8 +315,12 @@ class TouchActivity : Activity() {
         val cards = if (action == "report" && results.isEmpty()) listOf(Card(number, "", "")) else results
         // Find also lists the same digits from the Order Index when they aren't in the ready list, each with its own
         // state (not ready + promised time / already picked up / unknown). Picked up stays ready-list only.
-        val extra = if (action == "find") OrderIndex.find(number, index).filter { e -> results.none { Lookup.digits(it.receipt) == Lookup.digits(e.receipt) } } else emptyList()
-        if (action == "find") logFind(number, results, extra)
+        val extra = if (action == "find") {
+            val indexed = if (query is Query.Last4) OrderIndex.find(number, index)
+                else index.filter { Lookup.digits(it.receipt) == number }
+            indexed.filter { entry -> results.none { Lookup.digits(it.receipt) == Lookup.digits(entry.receipt) } }
+        } else emptyList()
+        if (action == "find" && query is Query.Last4) logFind(number, results, extra)
         reply(id, answer(action, number, cards, results.isEmpty(), extra))
     }
 
@@ -250,12 +342,15 @@ class TouchActivity : Activity() {
     /** The cards for the screen. [checked] = a reopened row: a card that may not be picked up says why and offers no button. */
     private fun answer(action: String, number: String, cards: List<Card>, unverified: Boolean, extra: List<OrderIndex.Entry>, checked: Boolean = false): JSONObject {
         val readyFresh = !offline
-        fun sameNumber(r: String) = index.filter { Lookup.digits(it.receipt) == Lookup.digits(r) && Lookup.digits(it.phone).takeLast(4) == number }
+        fun sameNumber(card: Card) = index.filter {
+            Lookup.digits(it.receipt) == Lookup.digits(card.receipt) &&
+                Lookup.digits(it.phone).takeLast(4) == Lookup.digits(card.phone).takeLast(4)
+        }
         return JSONObject().put("ok", true).put("receipts", JSONArray().apply {
             cards.forEach { card -> put(cardJson(card, action == "report" && unverified).also { json ->
                 val tap = if (action == "find" && pickups.pendingFor(card.receipt, card.txn)) pickups.latest(card.receipt, card.txn) else null
                 if (tap != null) json.put("pickupNote", Pickups.stateText(tap))
-                if (action == "find") json.put("pickupLine", tap?.let(Pickups::stateText) ?: OrderIndex.pickupLine(true, readyFresh, indexFresh, sameNumber(card.receipt), listAge))
+                if (action == "find") json.put("pickupLine", tap?.let(Pickups::stateText) ?: OrderIndex.pickupLine(true, readyFresh, indexFresh, sameNumber(card), listAge))
                 if (checked && tap == null && !OrderIndex.pickupAllowed(json.getString("pickupLine"))) json.put("pickupNote", json.getString("pickupLine"))
                 if (checked && json.has("pickupNote")) json.put("blocked", true) }) }
             extra.forEach { e -> put(cardJson(Card(e.receipt, e.customer, ""), false).put("ready", false)
@@ -376,6 +471,7 @@ class TouchActivity : Activity() {
     }
 
     @Volatile private var findsReadAt = 0L
+    @Volatile private var findsRead = false
 
     /** Right column: today's searches with their answers; open ones re-read from the shared list every two minutes while any is waiting. */
     private fun findsInto(json: JSONObject) {
@@ -383,12 +479,23 @@ class TouchActivity : Activity() {
         findLog.settleTaps(tap)
         if (findLog.anyOpen() && System.currentTimeMillis() - findsReadAt > 120_000L) {
             findsReadAt = System.currentTimeMillis()
-            reads.execute { runCatching { refreshLists(); settleFinds() } }
+            reads.execute { runCatching { refreshLists(); settleFinds() }; findsRead = true }
         }
-        json.put("finds", JSONArray(findLog.rows(tap).filter { it.entry.receipt.isNotEmpty() }.map { r -> JSONObject().put("id", r.entry.id).put("time", r.time).put("number", r.entry.number())
+        val tablet = TabletBars.applies(android.os.Build.MODEL)
+        json.put("compactFindHistory", tablet)
+        json.put("finds", JSONArray(findLog.rows(tap).filter { !tablet || it.entry.receipt.isNotEmpty() }.map { r -> JSONObject().put("id", r.entry.id).put("time", r.time).put("number", r.entry.number())
             .put("last4", r.entry.last4).put("line", r.line).put("unsure", r.unsure).put("state", r.entry.state)
             .put("receipt", r.entry.receipt).put("txn", r.entry.txn).put("amount", r.entry.amount).put("picked", r.entry.pickedMs != 0L) }))
-        json.put("findNote", findLog.warning().orEmpty())
+        val source = if (tablet) "" else findSource()
+        json.put("findNote", listOfNotNull(findLog.warning(), source.takeIf { it.isNotEmpty() }).joinToString(" · "))
+    }
+
+    /** How current the right column is as a whole: a row keeps the state of its last good read. */
+    private fun findSource() = when {
+        !findLog.anyOpen() -> ""
+        !findsRead -> "Checking the list…"
+        offline || !indexFresh -> "Offline · statuses are from the last good check"
+        else -> ""
     }
 
     private fun synchronizeQueues(onlyId: String? = null) {
@@ -493,4 +600,12 @@ class TouchActivity : Activity() {
     }
 
     private fun error(message: String) = JSONObject().put("ok", false).put("error", message)
+}
+
+
+/** Monotonic clock so a device time change does not shorten or extend the inactivity window. */
+internal class BoardIdleClock(private val now: () -> Long) {
+    private var lastActivity = now()
+    fun touch() { lastActivity = now() }
+    fun remaining(): Long = (60_000L - (now() - lastActivity)).coerceAtLeast(0L)
 }

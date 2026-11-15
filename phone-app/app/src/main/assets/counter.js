@@ -44,6 +44,7 @@
   // Spoken digit by digit, so a recorded 26-490 never has its dash read out.
   const spell = number => String(number || '').replace(/[^0-9]/g, '').split('').join(' ');
   const state = { step: 'home', flow: 'lookup', digits: '', selected: null, worker: '', workers: [], sound: true, spoken: '', matches: [], event: null, history: [], checkStartedAt: 0 };
+  window.counterCanReturn = () => state.step !== 'busy' && !touchTap;
   window.counterReply = function (id, json) {
     const request = pending.get(id); if (!request) return; pending.delete(id);
     try { const result = JSON.parse(json); result.ok ? request.resolve(result) : request.reject(new Error(result.error || 'Please try again.')); }
@@ -113,6 +114,21 @@
     if (remember) { if (state.step !== 'busy') state.history.push(state.step); } // the waiting screen is never a Back target
     else if (state.history[state.history.length - 1] === step) state.history.pop();
     state.step = step; render();
+    if (step === 'workers' && !state.workers.length) loadWorkers();
+  }
+  let workersLoading = null;
+  function loadWorkers() {
+    if (workersLoading) return;
+    workersLoading = call('load').then(result => {
+      state.workers = result.workers || [];
+    }).catch(() => {
+      state.workers = [];
+    }).finally(() => {
+      workersLoading = null;
+      if (state.step !== 'workers') return;
+      render();
+      if (!state.workers.length) fail(new Error('Approved workers unavailable. Check Sofia settings.'));
+    });
   }
   function fail(error) {
     // The message must be seen: on the Fold the bottom of the page is off screen, so a miss looked like nothing
@@ -192,10 +208,10 @@
   }
   function bindKeys() {
     const input = body.querySelector('.sf-digits'), enter = body.querySelector('.sf-find');
-    const phoneMode = state.flow === 'lookup'; input.maxLength = phoneMode ? 4 : 9; input.value = state.digits;
+    const phoneMode = state.flow === 'lookup'; input.maxLength = 9; input.value = state.digits;
     enter.firstChild.textContent = phoneMode ? 'Find' : 'Enter';
-    input.placeholder = phoneMode ? '····' : '········'; input.setAttribute('aria-label', phoneMode ? 'Last four phone digits' : 'Receipt number');
-    const sync = () => { state.digits = input.value.replace(/[^0-9]/g, '').slice(0, phoneMode ? 4 : 9); input.value = state.digits; enter.disabled = phoneMode ? state.digits.length !== 4 : state.digits.length < 3; };
+    input.placeholder = '········'; input.setAttribute('aria-label', phoneMode ? 'Receipt number or last four phone digits' : 'Receipt number');
+    const sync = () => { state.digits = input.value.replace(/[^0-9]/g, '').slice(0, 9); input.value = state.digits; enter.disabled = state.digits.length < 3; };
     input.oninput = sync; input.onkeydown = event => { if (event.key === 'Enter' && !enter.disabled) find(); };
     const press = key => { input.value = key === 'clear' ? '' : key === 'delete' ? input.value.slice(0, -1) : input.value + key; sync(); };
     // A light tap counts once, on release inside the same key (owner 11-02: keys needed a deliberate press). Android
@@ -308,6 +324,7 @@
   // picked up stay the card's own two buttons. A search that found no receipt just searches again.
   async function reopen(entry) {
     clearTimers(); state.flow = 'lookup'; state.digits = entry.last4; state.selected = null;
+    if (!entry.receipt) { find(); return; }
     const rev = ++revision; state.spoken = ''; root.querySelector('.sf-listen').disabled = true; voiceNote(''); change('busy');
     try {
       const result = await call('reopen', { last4: entry.last4, receipt: entry.receipt, txn: entry.txn || '', total: entry.amount || '', shown: entry.number || '' });
@@ -324,8 +341,14 @@
     }));
     finds.replaceChildren(...result.finds.map(entry => {
       const li = document.createElement('li'), button = document.createElement('button'); button.type = 'button';
-      button.onclick = () => reopen(entry); // the list keeps only the number (owner 11-05); status comes from the fresh read on the card
-      const number = document.createElement('strong'); number.textContent = entry.number; button.append(number); li.append(button); return li;
+      button.onclick = () => reopen(entry);
+      if (result.compactFindHistory) {
+        const number = document.createElement('strong'); number.textContent = entry.number; button.append(number);
+      } else {
+        li.className = entry.picked ? 'is-picked' : entry.unsure ? 'is-unsure' : '';
+        button.append(...row(entry.number || '…' + entry.last4, entry.amount || '', entry.time + ' · ' + entry.line));
+      }
+      li.append(button); return li;
     }));
     body.querySelector('.sf-overview:not(.sf-finds) .sf-overview-empty').hidden = result.report.length > 0;
     body.querySelector('.sf-finds .sf-overview-empty').hidden = result.finds.length > 0;
@@ -352,7 +375,7 @@
       body.querySelectorAll('[data-go]').forEach(button => button.onclick = () => { ++revision; clearTimers(); state.flow = button.dataset.go; state.digits = ''; change('keypad'); });
       shown = ''; clearInterval(polling); polling = setInterval(loadOverview, 5000); loadOverview();
     } else if (step === 'keypad') {
-      body.replaceChildren(clone('sf-keypad-screen')); body.querySelector('.sf-keypad-heading').textContent = state.flow === 'report' ? 'Please enter receipt number' : 'Please enter last four';
+      body.replaceChildren(clone('sf-keypad-screen')); body.querySelector('.sf-keypad-heading').textContent = state.flow === 'report' ? 'Please enter receipt number' : 'Receipt number or last 4 phone digits';
       body.querySelector('.sf-find').classList.toggle('violet', state.flow === 'report'); body.querySelector('.sf-find').classList.toggle('green', state.flow === 'lookup'); bindKeys();
     } else if (step === 'matches') {
       body.replaceChildren(clone('sf-matches-screen')); body.querySelector('.sf-flow-name').textContent = 'CHOOSE RECEIPT'; body.querySelector('.sf-match-count').textContent = state.matches.length + ' receipts' + (state.flow === 'lookup' && state.matches.every(m => m.state === 'COLLECTED' || /^Picked up ·/.test(m.pickupLine || '')) ? ' · all already picked up' : '') + (state.flow === 'lookup' && state.list && state.list.asOf ? ' · list as of ' + state.list.asOf : '');
@@ -368,7 +391,7 @@
     } else if (step === 'workers') {
       body.replaceChildren(clone('sf-workers-screen')); body.querySelector('.sf-detail-slot').append(receipt()); body.querySelector('.sf-work-date').textContent = today();
       state.workers.forEach(name => { const button = document.createElement('button'); button.type = 'button'; button.textContent = name; button.onclick = () => { state.worker = name; change('sms'); }; body.querySelector('.sf-workers').append(button); });
-      if (!state.workers.length) fail(new Error('Approved workers unavailable. Check Sofia settings.'));
+      if (!state.workers.length) body.querySelector('.sf-workers').textContent = 'Loading approved workers…';
     } else if (step === 'sms') {
       body.replaceChildren(clone('sf-sms-screen')); body.querySelector('.sf-detail-slot').append(receipt()); body.querySelector('.sf-worker-chip span').textContent = state.worker;
       body.querySelectorAll('[data-finish]').forEach(button => button.onclick = () => save(button.dataset.finish === 'sms'));
@@ -395,5 +418,5 @@
   root.querySelector('.sf-listen').onclick = listen;
   root.querySelector('.sf-sound').onclick = () => { state.sound = !state.sound; root.querySelector('.sf-sound').setAttribute('aria-pressed', String(state.sound)); };
   new ResizeObserver(fitNumbers).observe(body);
-  render(); call('load').then(result => { state.workers = result.workers; }).catch(fail);
+  render(); loadWorkers();
 })();

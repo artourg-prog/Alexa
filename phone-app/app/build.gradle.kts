@@ -14,8 +14,8 @@ android {
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }
         targetSdk = 36
-        versionCode = 85 // reads 3 tabs: Picked Up Orders was removed (SM-T820 line)
-        versionName = "0.85"
+        versionCode = 90
+        versionName = "0.90"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

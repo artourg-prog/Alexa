@@ -413,6 +413,9 @@ object Lookup {
 
     // ---- matching ----
 
+    fun pickupQuery(number: String): Query =
+        if (number.length == 4) Query.Last4(number) else Query.Receipt(number)
+
     fun find(query: Query, orders: List<Order>): List<Card> {
         val hits = orders.filter { o ->
             val d = digits(o.phone)

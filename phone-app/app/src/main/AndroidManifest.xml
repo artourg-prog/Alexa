@@ -15,6 +15,7 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <queries>
+        <package android:name="com.tailoring24.activeorders" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>

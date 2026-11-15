@@ -159,8 +159,36 @@ class Finishes(
 
     /** The Approved Workers names from the config (exact spelling the Reader expects). */
     fun workers(): List<String> = try {
-        JSONObject(configFile.readText()).optJSONArray("workers")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
+        workerNames(JSONObject(configFile.readText()))
     } catch (_: Exception) { emptyList() }
+
+    private fun workerNames(config: JSONObject): List<String> =
+        config.optJSONArray("workers")?.let { names ->
+            (0 until names.length()).map { names.getString(it).trim() }.filter { it.isNotEmpty() }.distinct()
+        }.orEmpty()
+
+    fun hasWorkerConfig(): Boolean = try {
+        val config = JSONObject(configFile.readText())
+        config.optString("url").isNotBlank() && config.optString("secret").isNotBlank() &&
+            workerNames(config).isNotEmpty()
+    } catch (_: Exception) { false }
+
+    @Synchronized fun installTabletConfig(config: JSONObject) {
+        if (hasWorkerConfig()) return
+        require(config.getString("url").matches(Regex("https://script\\.google\\.com/macros/s/[A-Za-z0-9_-]+/exec")))
+        require(config.getString("secret").matches(Regex("[0-9a-f]{64}")))
+        require(workerNames(config).isNotEmpty())
+        android.util.AtomicFile(configFile).apply {
+            val out = startWrite()
+            try {
+                out.write(config.toString().toByteArray(Charsets.UTF_8))
+                finishWrite(out)
+            } catch (e: Exception) {
+                failWrite(out)
+                throw e
+            }
+        }
+    }
 
     @Synchronized fun all():List<Item> = items.map { it.copy() }
 
@@ -249,6 +277,24 @@ class Finishes(
                 val r = post(url, JSONObject().put("secret", secret).put("mode", "scanStatus").put("scanId", i.scanId))
                 if (r.optBoolean("ok", true)) synchronized(this) { applyScan(i, r) }
             }
+            // The SMS is requested once the scan row exists and isn't refused or held (coordinator 6489109587).
+            val smsRequest=synchronized(this) {
+                if (i.durable && i.sendSms && i.sms !in SMS_FINAL && i.scan in setOf("ACCEPTED", "UNVERIFIED", "ADDED", "ALREADY")) {
+                    JSONObject().put("requestId",i.smsId).put("receipt",i.receipt).put("choice",if(i.sms=="")"now" else "status")
+                        .put("by",i.worker).put("source","sofia").also { if(i.receiptId.isNotEmpty())it.put("receiptId",i.receiptId)
+                            if(i.expectedTx.isNotEmpty())it.put("txId",i.expectedTx) }
+                } else null
+            }
+            if(smsRequest!=null) {
+                // A lost SMS response leaves the same durable request eligible for retry.
+                val r = runCatching {
+                    post(url, JSONObject().put("secret", secret).put("mode", "pickup").put("request", smsRequest))
+                }.getOrNull()
+                if (r != null) {
+                    val st = r.optString("state", r.optString("status", ""))
+                    if (st.isNotEmpty()) synchronized(this) { i.sms = st }
+                }
+            }
             if(reportPending(i)) {
                 if(!ReportConfirmation.validDay(i.workday)) {
                     synchronized(this) { i.reportState="UNCONFIRMED";i.reportReason="Waiting for the Reader's work date" }
@@ -266,19 +312,6 @@ class Finishes(
                         }
                     }
                 }
-            }
-            // The SMS is requested once the scan row exists and isn't refused or held (coordinator 6489109587).
-            val smsRequest=synchronized(this) {
-                if (i.durable && i.sendSms && i.sms !in SMS_FINAL && i.scan in setOf("ACCEPTED", "UNVERIFIED", "ADDED", "ALREADY")) {
-                    JSONObject().put("requestId",i.smsId).put("receipt",i.receipt).put("choice",if(i.sms=="")"now" else "status")
-                        .put("by",i.worker).put("source","sofia").also { if(i.receiptId.isNotEmpty())it.put("receiptId",i.receiptId)
-                            if(i.expectedTx.isNotEmpty())it.put("txId",i.expectedTx) }
-                } else null
-            }
-            if(smsRequest!=null) {
-                val r = post(url, JSONObject().put("secret", secret).put("mode", "pickup").put("request", smsRequest))
-                val st = r.optString("state", r.optString("status", ""))
-                if (st.isNotEmpty()) synchronized(this) { i.sms = st }
             }
             } catch (_: Exception) {
                 synchronized(this) {

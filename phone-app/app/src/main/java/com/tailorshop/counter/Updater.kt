@@ -139,6 +139,15 @@ object Updater {
         return JSONObject(String(bytes))
     }
 
+    fun tabletFinishConfig(ctx: Context): JSONObject? {
+        val folder = tabletFolderId(ctx)
+        val bearer = "Bearer ${GoogleAuth(File(ctx.filesDir, "update-key.json"), SCOPE).accessToken()}"
+        val id = findFile(bearer, folder, "tablet-finish-config.json") ?: return null
+        val bytes = download(bearer, id)
+        require(bytes.size <= 4096)
+        return JSONObject(bytes.toString(Charsets.UTF_8))
+    }
+
     private fun done(s: String): String { lastResult = s; Log.d(TAG, "update: $s"); return s }
 
     private fun install(ctx: Context, apk: File) {

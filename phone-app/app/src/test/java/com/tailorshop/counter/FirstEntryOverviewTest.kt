@@ -14,12 +14,15 @@ class FirstEntryOverviewTest {
 
     private class Reader {
         var scan = "ACCEPTED"; var saved = false; var savedAt: String? = null; var offlineReport = false
+        var offlineSms = false
         val calls = mutableListOf<JSONObject>()
         fun post(url: String, b: JSONObject): JSONObject { calls += b; return when (b.getString("mode")) {
             "addScan", "scanStatus" -> JSONObject().put("ok", true).put("status", scan).put("workday", "2026-11-02")
             "receiptReportStatus" -> { if (offlineReport) error("synthetic timeout")
                 JSONObject().put("ok", true).put("records", JSONArray().apply {
                     if (saved) put(JSONObject().put("date", "2026-11-02").put("worker", "Emma").also { r -> savedAt?.let { r.put("savedAt", it) } }) }) }
+            "pickup" -> { if (offlineSms) error("synthetic SMS timeout")
+                JSONObject().put("ok", true).put("state", "SENT") }
             else -> JSONObject().put("ok", true)
         } }
         fun of(mode: String) = calls.count { it.getString("mode") == mode }
@@ -45,6 +48,30 @@ class FirstEntryOverviewTest {
         assertEquals(1, f.all().size)
         assertEquals(0, r.of("pickup"))                                              // no SMS asked for
         assertTrue(done.sentMs > 0 && done.appliedMs >= done.sentMs && done.confirmedMs >= done.appliedMs)
+    }
+
+    @Test fun smsStartsBeforeReportLookupAndRetriesWithTheSameRequest() {
+        val r = Reader().apply { scan = "ADDED"; offlineSms = true; offlineReport = true }
+        val f = finishes(r)
+        val id = f.add("Emma", "26448", true)!!.scanId
+
+        f.sync(onlyId = id)
+        assertEquals(listOf("addScan", "pickup", "receiptReportStatus"), r.calls.map { it.getString("mode") })
+        assertEquals("UNCONFIRMED", f.get(id)!!.reportState)
+        val requestId = r.calls[1].getJSONObject("request").getString("requestId")
+
+        r.offlineSms = false
+        f.sync(onlyId = id)
+        assertEquals("SENT", f.get(id)!!.sms)
+        assertEquals("UNCONFIRMED", f.get(id)!!.reportState)
+        assertEquals(requestId, r.calls.filter { it.getString("mode") == "pickup" }.last()
+            .getJSONObject("request").getString("requestId"))
+
+        r.offlineReport = false
+        r.saved = true
+        f.sync(onlyId = id)
+        assertTrue(Finishes.recorded(f.get(id)!!))
+        assertEquals(2, r.of("pickup"))
     }
 
     @Test fun savedTimeIsNeverOurOwnClock() {
