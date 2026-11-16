@@ -155,25 +155,77 @@ class OrderViewTest {
         return Pickups(d, poster = { _, body -> calls += JSONObject(body.toString()); answer(body) }) to calls
     }
 
+    private fun answer(r: OrderView.Read) = (r as OrderView.Read.Answer).view
+
     @Test fun onV38ThePhoneKeyIsRefusedAndTheTabsAreUsedAsBefore() {
         val (p, calls) = device { JSONObject().put("result", "DENIED") }
-        assertNull(p.snapshot(null))
+        assertEquals(OrderView.Read.Unsupported, p.snapshot(null))
         assertEquals(setOf("secret", "mode"), calls.single().keys().asSequence().toSet())
         assertEquals("orderSnapshot", calls.single().getString("mode"))
+        val t = OrderView.Tracker(File(tmp.newFolder(), "seen"))
+        assertNull(t.apply(p.snapshot(null)))                                       // never answered here: legacy tabs
+        assertEquals(tabs, OrderView.visible(tabs, t.view)); assertEquals(current, OrderView.age(current, t.view))
     }
 
-    @Test fun noNetworkMeansNoSnapshot() {
-        val (p, _) = device { throw java.io.IOException("offline") }
-        assertNull(p.snapshot(null))
+    @Test fun failuresAndBadRepliesAreReadFailures() {
+        assertEquals(OrderView.Read.Failed, device { throw java.io.IOException("offline") }.first.snapshot(null))
+        assertEquals(OrderView.Read.Failed, device { JSONObject().put("result", "BUSY").put("retry", true) }.first.snapshot(null))
+        assertEquals(OrderView.Read.Failed, device { JSONObject().put("result", "FAILED") }.first.snapshot(null))
+        assertEquals(OrderView.Read.Failed, device { snap(v1, 1, 1).put("settled", "x") }.first.snapshot(null))
+    }
+
+    // 6912364592: valid P read -> timeout / malformed -> legacy tabs still stale -> recovered with an R.
+    @Test fun aFailedReadAfterAGoodOneKeepsThePriorPickupAsUpdatingAndTheListUnknown() {
+        val seen = File(tmp.newFolder(), "seen")
+        var reply: () -> JSONObject = { snap(v1, 222, 222, Triple(a, 222, "P")).settled(a to 222) }
+        val (p, calls) = device { reply() }
+        val t = OrderView.Tracker(seen)
+        t.apply(p.snapshot(t.view))
+        assertFalse(a in OrderView.visible(tabs, t.view).map { it.txn }); assertFalse(OrderView.behind(t.view)) // proven: hidden
+        for (bad in listOf<() -> JSONObject>({ throw java.io.IOException("timeout") }, { snap(v1, 222, 222).put("schema", 9) },
+                                             { JSONObject().put("result", "DENIED") })) {
+            reply = bad; t.apply(p.snapshot(t.view))
+            // The tabs still show 26401/a Ready: never Ready from the old proof. It is Updating…, the list unknown.
+            assertTrue(t.view!!.stale); assertTrue(OrderView.behind(t.view))
+            assertTrue(OrderView.pending(t.view, a)); assertFalse(OrderView.issued(t.view, a))
+            assertTrue(a in OrderView.visible(tabs, t.view).map { it.txn })
+            assertFalse(OrderView.pending(t.view, b))                               // the other 26401 is not touched
+            assertTrue(ListAge.missText(OrderView.age(current, t.view)).startsWith("The list is refreshing"))
+        }
+        assertEquals(v1, calls.last().getString("ifVersion"))                       // the prior version is still offered
+        // Recovered: a Put back (R) since; the row is a normal row again once projected.
+        reply = { snap(v2, 230, 230, Triple(a, 230, "R")).settled(a to 230) }
+        t.apply(p.snapshot(t.view))
+        assertFalse(t.view!!.stale); assertFalse(OrderView.behind(t.view)); assertFalse(OrderView.pending(t.view, a))
+        assertTrue(a in OrderView.visible(tabs, t.view).map { it.txn }); assertEquals(current, OrderView.age(current, t.view))
+    }
+
+    @Test fun anUnchangedAfterAFailureRestoresTheSameRecordWithItsNewProof() {
+        var reply: () -> JSONObject = { snap(v1, 222, 222, Triple(a, 222, "P")) }
+        val (p, _) = device { reply() }; val t = OrderView.Tracker(null)
+        t.apply(p.snapshot(t.view)); reply = { throw java.io.IOException("timeout") }; t.apply(p.snapshot(t.view))
+        reply = { unchanged(v1, 222, 222).settled(a to 222) }; t.apply(p.snapshot(t.view))
+        assertFalse(t.view!!.stale); assertTrue(OrderView.issued(t.view, a))
+    }
+
+    @Test fun aRestartDuringAnOutageStaysUnknownOnceTheEndpointHasAnswered() {
+        val seen = File(tmp.newFolder(), "seen")
+        OrderView.Tracker(seen).apply(OrderView.Read.Answer(OrderView.parse(snap(v1, 1, 1), null)!!))
+        val afterRestart = OrderView.Tracker(seen)                                  // no view in memory
+        assertTrue(afterRestart.seen)
+        val v = afterRestart.apply(OrderView.Read.Failed)!!
+        assertTrue(v.stale); assertTrue(OrderView.behind(v)); assertEquals(tabs, OrderView.visible(tabs, v))
+        assertTrue(OrderView.age(current, v).behind)
+        assertFalse(OrderView.request("x", v).has("ifVersion"))                     // no version to offer
     }
 
     @Test fun twoDevicesReadTheSameRecordAndHideTheSameTxn() {
         val record = snap(v1, 222, 221, Triple(a, 222, "P")).settled(a to 222)
         val (one, _) = device { record }; val (two, callsTwo) = device { if (it.has("ifVersion")) unchanged(v1, 222, 222).settled(a to 222) else record }
-        val v1one = one.snapshot(null)!!; val v1two = two.snapshot(null)!!
+        val v1one = answer(one.snapshot(null)); val v1two = answer(two.snapshot(null))
         assertEquals(OrderView.visible(tabs, v1one), OrderView.visible(tabs, v1two))
         assertTrue(OrderView.behind(v1two))
-        val later = two.snapshot(v1two)!!                                            // UNCHANGED: no picks resent
+        val later = answer(two.snapshot(v1two))                                      // UNCHANGED: no picks resent
         assertEquals(v1, callsTwo.last().getString("ifVersion")); assertFalse(OrderView.behind(later))
         assertEquals(listOf(b, c), OrderView.visible(tabs, later).map { it.txn })
     }

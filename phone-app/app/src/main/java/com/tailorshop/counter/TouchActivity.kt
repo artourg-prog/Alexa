@@ -43,7 +43,8 @@ class TouchActivity : Activity() {
     private lateinit var cache: OrderCache
     private lateinit var lists: ListReads
     // Pickups-Builder #8: the server's order record, read before the tabs; null = an older server / no answer (tabs as before).
-    @Volatile private var view: OrderView.View? = null
+    private val views by lazy { OrderView.Tracker(java.io.File(filesDir, "order-view-seen")) }
+    private val view get() = views.view
     private val orders get() = OrderView.visible(lists.orders, view)
     private val loadedAt get() = lists.loadedAt
     private val offline get() = lists.offline
@@ -292,7 +293,7 @@ class TouchActivity : Activity() {
     // Every tab (ready list, Order Index, Sync Status) in one read; see ListReads. A failed read keeps the
     // last good copy and marks everything offline with that copy's age, so the screen never presents it as current.
     private fun refreshLists(asked: Long = ListReads.monotonic()) {
-        view = pickups.snapshot(view) // first the record, then the tabs (contract 6911991764)
+        views.apply(pickups.snapshot(view)) // first the record, then the tabs (contract 6911991764); a failure is kept as unknown
         lists.refresh(asked)
     }
 

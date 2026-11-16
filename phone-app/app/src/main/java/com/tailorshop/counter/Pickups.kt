@@ -256,11 +256,14 @@ class Pickups(
      * The server's order record (OrderView), or null: not configured, no network, an older server (DENIED to this key),
      * or a reply that doesn't check out. Read-only and small (UNCHANGED carries no picks). Network; off the main thread.
      */
-    fun snapshot(prior: OrderView.View?): OrderView.View? = runCatching {
-        if (!configured()) return null
-        val cfg = JSONObject(configFile.readText().trim())
-        OrderView.parse(post(cfg.getString("url"), OrderView.request(cfg.getString("secret"), prior)), prior)
-    }.getOrNull()
+    fun snapshot(prior: OrderView.View?): OrderView.Read = try {
+        if (!configured()) OrderView.Read.Unsupported else {
+            val cfg = JSONObject(configFile.readText().trim())
+            val reply = post(cfg.getString("url"), OrderView.request(cfg.getString("secret"), prior))
+            if (reply.optString("result") == "DENIED") OrderView.Read.Unsupported // v38, or a refused key: see OrderView.Tracker
+            else OrderView.parse(reply, prior)?.let { OrderView.Read.Answer(it) } ?: OrderView.Read.Failed // BUSY, FAILED, bad reply
+        }
+    } catch (e: Exception) { OrderView.Read.Failed }
 
     /** A tap that goes by pickupCommit: it has the row's Txn and was never sent the old way (only unsent taps are committed). */
     private fun commits(r: Req) = r.txn.isNotEmpty() && r.route != LEGACY

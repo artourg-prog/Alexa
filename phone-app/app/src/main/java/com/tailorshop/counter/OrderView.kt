@@ -11,13 +11,39 @@ import org.json.JSONObject
  *     no proof. The tabs can keep such a row for good (v38's projection never binds a number MASTER holds twice);
  *  2. while `viewOrderSeq` < 0 (unknown) or any pick is newer than it, the tabs are behind: the list's state is shown as
  *     refreshing / unknown, since a picked-up order may still read Ready and a Put back order may not be there yet.
- * No snapshot (an older server answers DENIED to the phone key, no network, a reply that doesn't check out) = the tabs as
- * before, plus this device's own committed taps (exact Txn). Only Txns, counters and P/R come back: no names or phones.
+ * Until this device has ever had a good answer, no snapshot (an older server answers DENIED to the phone key) = the tabs as
+ * before, plus this device's own committed taps (exact Txn). Once it has (6912364592), any failed, refused or malformed read
+ * is temporary: the last view is kept only as a hint (its P's become "Updating…", its proof is dropped) and the list is shown
+ * as refreshing / unknown until a good read; with no last view the whole list is. Only Txns, counters and P/R come back.
  */
 object OrderView {
     data class Pick(val seq: Long, val kind: String)
     data class View(val version: String, val orderSeq: Long, val viewOrderSeq: Long, val picks: Map<String, Pick>,
-                    val settled: Map<String, Long> = emptyMap()) // txn -> actionSeq read back in MASTER
+                    val settled: Map<String, Long> = emptyMap(), // txn -> actionSeq read back in MASTER
+                    val stale: Boolean = false) // the last read failed: a hint only, never current, no proof
+
+    /** One orderSnapshot read: a good answer, the endpoint not offered to this key (DENIED), or a failure / bad reply. */
+    sealed class Read { data class Answer(val view: View) : Read(); object Unsupported : Read(); object Failed : Read() }
+
+    /** The view after a read failed once the endpoint has answered: no proof, behind, the prior picks only as hints. */
+    fun degrade(prior: View?): View = prior?.copy(settled = emptyMap(), stale = true) ?: View("", 0, -1, emptyMap(), stale = true)
+
+    /**
+     * Keeps the view across reads. [seen] = the endpoint has ever answered on this device (kept in a file, so a restart
+     * during an outage doesn't fall back to the tabs alone).
+     */
+    class Tracker(private val seenFile: java.io.File?) {
+        @Volatile var view: View? = null; private set
+        @Volatile var seen: Boolean = seenFile?.isFile == true; private set
+
+        @Synchronized fun apply(read: Read): View? {
+            view = when (read) {
+                is Read.Answer -> { if (!seen) { seen = true; runCatching { seenFile?.writeText("1") } }; read.view }
+                else -> if (seen) degrade(view) else null // never answered here: the legacy tabs, as before
+            }
+            return view
+        }
+    }
 
     const val UPDATING = "Updating…"
 
@@ -26,7 +52,7 @@ object OrderView {
 
     /** The request: `ifVersion` lets an unchanged record answer UNCHANGED, without the picks. */
     fun request(secret: String, prior: View?): JSONObject = JSONObject().put("secret", secret).put("mode", "orderSnapshot")
-        .also { if (prior != null) it.put("ifVersion", prior.version) }
+        .also { if (prior != null && prior.version.isNotEmpty()) it.put("ifVersion", prior.version) }
 
     /** The view from one reply, or null when it can't be trusted (then the tabs are used as before). */
     fun parse(reply: JSONObject, prior: View?): View? {
@@ -37,7 +63,7 @@ object OrderView {
         val settled = settled(reply, orderSeq) ?: return null
         return when (reply.optString("result")) {
             // UNCHANGED: the same picks; the proof is replaced by this reply's (a read-back doesn't change the version).
-            "UNCHANGED" -> prior?.takeIf { it.version == version && it.orderSeq == orderSeq }?.copy(viewOrderSeq = viewSeq, settled = settled)
+            "UNCHANGED" -> prior?.takeIf { it.version == version && it.orderSeq == orderSeq }?.copy(viewOrderSeq = viewSeq, settled = settled, stale = false)
             "OK" -> {
                 val a = reply.optJSONArray("picks") ?: return null
                 val picks = HashMap<String, Pick>()
@@ -86,7 +112,7 @@ object OrderView {
     fun pending(v: View?, txn: String) = picked(v, txn) && !issued(v, txn)
 
     /** Rule 2: the published tabs don't reflect every pickup / Put back yet. */
-    fun behind(v: View?) = v != null && (v.viewOrderSeq < 0 || v.picks.values.any { it.seq > v.viewOrderSeq })
+    fun behind(v: View?) = v != null && (v.stale || v.viewOrderSeq < 0 || v.picks.values.any { it.seq > v.viewOrderSeq })
 
     /** The ready rows that may be shown: only a pickup proven in MASTER for its exact Txn hides a row. */
     fun visible(orders: List<Order>, v: View?): List<Order> = if (v == null) orders else orders.filter { !issued(v, it.txn) }
