@@ -11,8 +11,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 
-// The viewOrderSeq contract (Pickups-Builder #8, 6911991764): read orderSnapshot first, hide an exact-Txn P, show the list as
-// refreshing while it is behind; no snapshot (v38 answers DENIED to the phone key) = the tabs as before. Synthetic data only.
+// The snapshot contract (Pickups-Builder #8, 6911991764 + 6912260466): read orderSnapshot first; an exact-Txn P is hidden only
+// with the same [txn, actionSeq] in `settled` (MASTER read back), otherwise it is "Updating…"; the list is refreshing while
+// behind; no snapshot (v38 answers DENIED to the phone key) = the tabs as before. Synthetic data only.
 class OrderViewTest {
     @get:Rule val tmp = TemporaryFolder()
     private val a = "r-" + "a".repeat(32); private val b = "r-" + "b".repeat(32); private val c = "r-" + "c".repeat(32)
@@ -25,6 +26,8 @@ class OrderViewTest {
         .put("picks", JSONArray().apply { picks.forEach { put(JSONArray().put(it.first).put(it.second).put(it.third).put(0)) } })
     private fun unchanged(version: String, orderSeq: Int, viewSeq: Int) = JSONObject().put("result", "UNCHANGED").put("schema", 1)
         .put("version", version).put("orderSeq", orderSeq).put("viewOrderSeq", viewSeq)
+    private fun JSONObject.settled(vararg pairs: Pair<String, Int>) =
+        put("settled", JSONArray().apply { pairs.forEach { put(JSONArray().put(it.first).put(it.second)) } })
 
     // Two orders with the same printed number (a reused 26401) and a third order.
     private val tabs = listOf(Order("26401", "S1", "7025550101", "2026-11-01", ready = true, txn = a),
@@ -32,8 +35,10 @@ class OrderViewTest {
         Order("26402", "S3", "7025550103", "2026-11-02", ready = true, txn = c))
     private val current = ListAge.Status(ListAge.Level.CURRENT, "11-16 9:00")
 
-    @Test fun aRowPickedUpByItsExactTxnIsHiddenAndTheOtherSameNumberRowStays() {
-        val v = OrderView.parse(snap(v1, 221, 221, Triple(a, 221, "P")), null)!!
+    @Test fun aRowPickedUpAndReadBackByItsExactTxnIsHiddenAndTheOtherSameNumberRowStays() {
+        val v = OrderView.parse(snap(v1, 221, 221, Triple(a, 221, "P")).settled(a to 221), null)!!
+        assertTrue(OrderView.issued(v, a)); assertFalse(OrderView.pending(v, a))
+        assertFalse(OrderView.picked(v, b)); assertFalse(OrderView.pending(v, b))
         assertEquals(listOf(b, c), OrderView.visible(tabs, v).map { it.txn })
         assertFalse(OrderView.behind(v)); assertEquals(current, OrderView.age(current, v))
         assertEquals(listOf(b), Lookup.find(Query.Receipt("26401"), OrderView.visible(tabs, v)).map { it.txn })
@@ -41,14 +46,14 @@ class OrderViewTest {
 
     @Test fun aStaleReadyAfterCommittedReadsAsRefreshingOnASecondDevice() {
         // Device 2 never tapped: the tabs still show 26401/a Ready, the record has its pickup at seq 222, the tabs reflect 221.
-        val v = OrderView.parse(snap(v1, 222, 221, Triple(a, 222, "P")), null)!!
+        val v = OrderView.parse(snap(v1, 222, 221, Triple(a, 222, "P")).settled(a to 222), null)!!
         assertTrue(OrderView.behind(v))
-        assertEquals(listOf(b, c), OrderView.visible(tabs, v).map { it.txn })      // hidden even while behind
+        assertEquals(listOf(b, c), OrderView.visible(tabs, v).map { it.txn })      // read back: hidden even while behind
         val age = OrderView.age(current, v)
         assertEquals(ListAge.Level.UNKNOWN, age.level); assertTrue(age.behind)       // "may be out of date" on every Ready
         assertTrue(ListAge.missText(age).startsWith("The list is refreshing"))      // a miss is unknown, not "check the number"
         // Projection caught up: the same record, the watermark moved: current again; the row stays hidden.
-        val caught = OrderView.parse(unchanged(v1, 222, 222), v)!!
+        val caught = OrderView.parse(unchanged(v1, 222, 222).settled(a to 222), v)!!
         assertFalse(OrderView.behind(caught)); assertEquals(listOf(b, c), OrderView.visible(tabs, caught).map { it.txn })
     }
 
@@ -58,6 +63,59 @@ class OrderViewTest {
         assertTrue(a in OrderView.visible(tabs, v).map { it.txn })                   // R is never hidden
         assertTrue(ListAge.missText(OrderView.age(current, v)).startsWith("The list is refreshing")) // may not be on the tabs yet
         assertFalse(OrderView.behind(OrderView.parse(snap(v2, 230, 230, Triple(a, 230, "R")), null)))
+    }
+
+    // 6912142150: a P is intent, not MASTER. Without the matching proof it is "Updating…", never hidden and never Ready.
+    @Test fun aRecordedPickupWithoutReadBackIsUpdatingNotHiddenOnASecondScreen() {
+        for (reply in listOf(snap(v1, 222, 222, Triple(a, 222, "P")),                       // settled absent = no proof
+                             snap(v1, 222, 222, Triple(a, 222, "P")).settled(),              // empty: write failed / no row
+                             snap(v1, 222, 222, Triple(a, 222, "P")).settled(c to 5))) {     // proof for another Txn
+            val v = OrderView.parse(reply, null)!!
+            assertTrue(OrderView.pending(v, a)); assertFalse(OrderView.issued(v, a))
+            assertTrue(a in OrderView.visible(tabs, v).map { it.txn })               // kept on screen (as Updating…)
+            assertFalse(OrderView.pending(v, b))                                     // the other 26401 is untouched
+        }
+        assertEquals("Updating…", OrderView.UPDATING)
+    }
+
+    @Test fun proofMustBeForTheSameActionNotAnOlderPickupOrANewerPutBack() {
+        // P at 240 after a Put back; settled still holds the first pickup's 222: no proof for this action.
+        assertTrue(OrderView.pending(OrderView.parse(snap(v1, 240, 240, Triple(a, 240, "P")).settled(a to 222), null), a))
+        // Proof read for a newer action than this P (interleaved reads): still not this P's proof.
+        assertTrue(OrderView.pending(OrderView.parse(snap(v1, 250, 250, Triple(a, 240, "P")).settled(a to 250), null), a))
+        // Put back R at 230, read back: never hidden, never pending.
+        val r = OrderView.parse(snap(v1, 230, 230, Triple(a, 230, "R")).settled(a to 230), null)!!
+        assertFalse(OrderView.issued(r, a)); assertFalse(OrderView.pending(r, a)); assertTrue(a in OrderView.visible(tabs, r).map { it.txn })
+    }
+
+    @Test fun putBackSetsAndClearsTheHiddenRow() {
+        val picked = OrderView.parse(snap(v1, 222, 222, Triple(a, 222, "P")).settled(a to 222), null)!!
+        assertFalse(a in OrderView.visible(tabs, picked).map { it.txn })
+        val putBack = OrderView.parse(snap(v2, 230, 222, Triple(a, 230, "R")).settled(a to 222), picked)!! // stale proof of the P
+        assertTrue(a in OrderView.visible(tabs, putBack).map { it.txn }); assertTrue(OrderView.behind(putBack))
+        val again = OrderView.parse(snap("3".repeat(64), 240, 240, Triple(a, 240, "P")).settled(a to 240), putBack)!!
+        assertFalse(a in OrderView.visible(tabs, again).map { it.txn })
+    }
+
+    @Test fun unchangedReplacesTheProofAndAbsentMeansNone() {
+        // The version hashes the picks, not the proof: a read-back arrives in UNCHANGED, and a lost proof must not linger.
+        val v = OrderView.parse(snap(v1, 222, 222, Triple(a, 222, "P")), null)!!
+        assertTrue(OrderView.pending(v, a))
+        val proven = OrderView.parse(unchanged(v1, 222, 222).settled(a to 222), v)!!
+        assertEquals(v.version, proven.version); assertTrue(OrderView.issued(proven, a))
+        assertTrue(OrderView.pending(OrderView.parse(unchanged(v1, 222, 222), proven), a))       // absent: no proof any more
+        assertTrue(OrderView.pending(OrderView.parse(unchanged(v1, 222, 222).settled(), proven), a))
+    }
+
+    @Test fun aMalformedProofMeansTheReplyIsNotUsed() {
+        val base = { snap(v1, 222, 222, Triple(a, 222, "P")) }
+        assertNull(OrderView.parse(base().put("settled", "x"), null))
+        assertNull(OrderView.parse(base().put("settled", JSONArray().put(JSONArray().put(a))), null))
+        assertNull(OrderView.parse(base().settled("26401" to 1), null))                           // a receipt number
+        assertNull(OrderView.parse(base().settled(a to 1, a to 2), null))                          // the same Txn twice
+        assertNull(OrderView.parse(base().settled(a to 223), null))                                // newer than the record
+        assertNull(OrderView.parse(base().settled(a to 0), null))
+        assertNull(OrderView.parse(unchanged(v1, 222, 222).put("settled", JSONArray().put(JSONArray().put(a).put(1.5))), OrderView.parse(base(), null)))
     }
 
     @Test fun anUnknownWatermarkIsAlwaysBehind() {
@@ -110,8 +168,8 @@ class OrderViewTest {
     }
 
     @Test fun twoDevicesReadTheSameRecordAndHideTheSameTxn() {
-        val record = snap(v1, 222, 221, Triple(a, 222, "P"))
-        val (one, _) = device { record }; val (two, callsTwo) = device { if (it.has("ifVersion")) unchanged(v1, 222, 222) else record }
+        val record = snap(v1, 222, 221, Triple(a, 222, "P")).settled(a to 222)
+        val (one, _) = device { record }; val (two, callsTwo) = device { if (it.has("ifVersion")) unchanged(v1, 222, 222).settled(a to 222) else record }
         val v1one = one.snapshot(null)!!; val v1two = two.snapshot(null)!!
         assertEquals(OrderView.visible(tabs, v1one), OrderView.visible(tabs, v1two))
         assertTrue(OrderView.behind(v1two))

@@ -355,7 +355,9 @@ class TouchActivity : Activity() {
             cards.forEach { card -> put(cardJson(card, action == "report" && unverified).also { json ->
                 val tap = if (action == "find" && pickups.pendingFor(card.receipt, card.txn)) pickups.latest(card.receipt, card.txn) else null
                 if (tap != null) json.put("pickupNote", Pickups.stateText(tap))
-                if (action == "find") json.put("pickupLine", tap?.let(Pickups::stateText) ?: OrderIndex.pickupLine(true, readyFresh, indexFresh, sameNumber(card), listAge))
+                // Another screen's pickup recorded but not read back in MASTER yet: never Ready, no button (6912260466).
+                else if (OrderView.pending(view, card.txn)) json.put("pickupNote", OrderView.UPDATING).put("pickupLine", OrderView.UPDATING).put("blocked", true)
+                if (action == "find" && !json.has("pickupLine")) json.put("pickupLine", tap?.let(Pickups::stateText) ?: OrderIndex.pickupLine(true, readyFresh, indexFresh, sameNumber(card), listAge))
                 if (checked && tap == null && !OrderIndex.pickupAllowed(json.getString("pickupLine"))) json.put("pickupNote", json.getString("pickupLine"))
                 if (checked && json.has("pickupNote")) json.put("blocked", true) }) }
             extra.forEach { e -> put(cardJson(Card(e.receipt, e.customer, ""), false).put("ready", false)
@@ -440,6 +442,7 @@ class TouchActivity : Activity() {
         val line = OrderIndex.pickupLine(true, !offline, indexFresh, index.filter { Lookup.digits(it.receipt) == number && Lookup.digits(it.phone).takeLast(4) == phone4 }, listAge)
         if (!OrderIndex.pickupAllowed(line)) { reply(id, error("Pickup not recorded: $line.")); return }
         if (orders.none { Lookup.digits(it.receipt) == number && it.txn == txn && it.ready }) { reply(id, error("This order changed. Look it up again.")); return }
+        if (OrderView.pending(view, txn)) { reply(id, error("${OrderView.UPDATING} This pickup is already being saved. Look it up again in a minute.")); return }
         if (!pickups.addOrReuse(recorded, txn)) { reply(id, error("Pickup not saved on this phone. Please retry.")); return }
         // Pickups-Builder #8: straight to MASTER while the person waits (one small pickupCommit, the tap's own id as opId).
         // Anything not settled here (no network, BUSY, PENDING, an older server) is carried on by the queue with the same id.
