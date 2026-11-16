@@ -70,6 +70,7 @@ class PickupCommitTest {
                         op.second == "PENDING" -> "QUEUED"
                         op.second == "COMMITTED" -> "APPLIED"
                         op.second == "ALREADY" -> "ALREADY_PICKED_UP"
+                        op.second == "EXPIRED" -> "EXPIRED"                  // 9a1b3ae: the drain's bounded end
                         else -> "NOT_FOUND"
                     }) }
                 JSONObject().put("result", if (denied) "DENIED" else "OK").put("states", states)
@@ -284,6 +285,24 @@ class PickupCommitTest {
         val d = device(); val s = Server().apply { ready += tx }
         Pickups(d, poster = s::post).let { it.commitNow(tap(it)) }
         assertEquals(221L, Pickups(d, poster = s::post).latest("26490", tx)!!.orderSeq)
+    }
+
+    // EXPIRED compatibility (Codex 6912178050, server 9a1b3ae): the server's bounded drain can end an accepted request as
+    // EXPIRED, by pickupCommit's answer or, after PENDING, by pickupStatus. Either way final, actionable, never resent.
+    @Test fun expiredFromTheDrainIsFinalOnEitherRoute() {
+        // After PENDING: the drain ends it as EXPIRED and pickupStatus says so.
+        val s = Server().apply { ready += tx; masterOk = false }; val p = Pickups(device(), poster = s::post)
+        val id = tap(p); assertEquals(Pickups.PENDING, p.commitNow(id)!!.status)
+        s.ops[id] = tx to "EXPIRED"
+        val out = p.sync()
+        assertEquals("EXPIRED", status(p)); assertEquals(listOf(id), out.problems.map { it.id })
+        assertEquals(listOf(id), p.toCheck().map { it.id }); assertFalse(p.pendingFor("26490", tx)) // may be tapped again
+        assertEquals("#26490: too old — mark it on the tablet", Pickups.problemText("26490", "EXPIRED"))
+        val before = s.calls.size; p.sync(); assertEquals(before, s.calls.size)  // never asked or sent again
+        assertTrue(s.mode("pickupRequest").isEmpty()); assertEquals(1, s.mode("pickupCommit").size); assertEquals(0, s.masterWrites)
+        // As pickupCommit's own answer (a resend after the drain expired it): the same.
+        val s2 = Server().apply { ready += tx; forced = "EXPIRED" }; val p2 = Pickups(device(), poster = s2::post)
+        assertEquals("EXPIRED", p2.commitNow(tap(p2))!!.status); p2.sync(); assertEquals(1, s2.calls.size)
     }
 
     @Test fun aLateAnswerNeverUndoesASettledTap() {
