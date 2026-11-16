@@ -31,12 +31,25 @@ object OrderView {
     /**
      * Keeps the view across reads. [seen] = the endpoint has ever answered on this device (kept in a file, so a restart
      * during an outage doesn't fall back to the tabs alone).
+     * Reads overlap (Find / reopen on one thread, Picked up on another), so a late answer must not undo a newer one
+     * (Alexa Cloud 6912690362, Codex 6912708280): each read takes a [begin] ticket when it starts; a read that started before
+     * the last one applied is dropped, whatever it says; and an answer whose record (orderSeq) is older than the view's
+     * (a good view or a stale hint kept from one) is dropped too. A dropped read changes nothing.
      */
     class Tracker(private val seenFile: java.io.File?) {
         @Volatile var view: View? = null; private set
         @Volatile var seen: Boolean = seenFile?.isFile == true; private set
+        private var issued = 0L
+        private var applied = 0L
 
-        @Synchronized fun apply(read: Read): View? {
+        /** Call when a read starts, before its request is sent. */
+        @Synchronized fun begin(): Long = ++issued
+
+        @Synchronized fun apply(read: Read, ticket: Long = begin()): View? {
+            if (ticket < applied) return view                                       // started before the read now shown
+            val shown = view
+            if (read is Read.Answer && shown != null && shown.version.isNotEmpty() && read.view.orderSeq < shown.orderSeq) return view
+            applied = ticket
             view = when (read) {
                 is Read.Answer -> { if (!seen) { seen = true; runCatching { seenFile?.writeText("1") } }; read.view }
                 else -> if (seen) degrade(view) else null // never answered here: the legacy tabs, as before

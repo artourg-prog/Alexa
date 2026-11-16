@@ -293,7 +293,8 @@ class TouchActivity : Activity() {
     // Every tab (ready list, Order Index, Sync Status) in one read; see ListReads. A failed read keeps the
     // last good copy and marks everything offline with that copy's age, so the screen never presents it as current.
     private fun refreshLists(asked: Long = ListReads.monotonic()) {
-        views.apply(pickups.snapshot(view)) // first the record, then the tabs (contract 6911991764); a failure is kept as unknown
+        val ticket = views.begin() // reads overlap: a late, older answer never replaces a newer one
+        views.apply(pickups.snapshot(view), ticket) // first the record, then the tabs (contract 6911991764); a failure is kept as unknown
         lists.refresh(asked)
     }
 

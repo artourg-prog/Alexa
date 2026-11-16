@@ -219,6 +219,47 @@ class OrderViewTest {
         assertFalse(OrderView.request("x", v).has("ifVersion"))                     // no version to offer
     }
 
+    // Overlapping reads (6912690362 / 6912708280), through the real Tracker: a newer Put back, then an older P with proof
+    // arriving late, must leave the row visible.
+    private val pickedOld get() = OrderView.Read.Answer(OrderView.parse(snap(v1, 222, 222, Triple(a, 222, "P")).settled(a to 222), null)!!)
+    private val putBackNew get() = OrderView.Read.Answer(OrderView.parse(snap(v2, 230, 230, Triple(a, 230, "R")).settled(), null)!!)
+
+    @Test fun aLateOlderAnswerNeverUndoesANewerPutBack() {
+        val t = OrderView.Tracker(null)
+        val older = t.begin(); val newer = t.begin()                               // the P read started first
+        t.apply(putBackNew, newer)
+        t.apply(pickedOld, older)                                                   // ...and answered last
+        assertTrue(a in OrderView.visible(tabs, t.view).map { it.txn }); assertEquals(230L, t.view!!.orderSeq)
+        assertFalse(OrderView.pending(t.view, a))
+    }
+
+    @Test fun aNewerStartedReadOfAnOlderRecordIsAlsoDropped() {
+        val t = OrderView.Tracker(null)
+        t.apply(putBackNew, t.begin())
+        t.apply(pickedOld, t.begin())                                               // started later, but the record is older
+        assertEquals(230L, t.view!!.orderSeq); assertTrue(a in OrderView.visible(tabs, t.view).map { it.txn })
+        // The same record with newer proof (same orderSeq) is taken: proof can change without a new seq.
+        t.apply(OrderView.Read.Answer(OrderView.parse(snap(v2, 230, 230, Triple(a, 230, "R")).settled(a to 230), null)!!), t.begin())
+        assertEquals(mapOf(a to 230L), t.view!!.settled)
+    }
+
+    @Test fun aLateFailureNeverDegradesANewerGoodView() {
+        val t = OrderView.Tracker(null)
+        val older = t.begin(); t.apply(putBackNew, t.begin())
+        t.apply(OrderView.Read.Failed, older)                                       // the older read timed out after
+        assertFalse(t.view!!.stale); assertFalse(OrderView.behind(t.view))
+    }
+
+    @Test fun staleRecoveryNeverTakesAnOlderRecord() {
+        val t = OrderView.Tracker(null)
+        t.apply(putBackNew, t.begin()); t.apply(OrderView.Read.Failed, t.begin())  // stale hint of the 230 record
+        assertTrue(t.view!!.stale)
+        val late = t.begin(); t.apply(pickedOld, late)                              // an older record: still stale, not P-hidden
+        assertTrue(t.view!!.stale); assertEquals(230L, t.view!!.orderSeq); assertTrue(a in OrderView.visible(tabs, t.view).map { it.txn })
+        t.apply(OrderView.Read.Answer(OrderView.parse(snap(v2, 230, 230, Triple(a, 230, "R")), null)!!), t.begin())
+        assertFalse(t.view!!.stale)                                                 // the same or newer record recovers
+    }
+
     @Test fun twoDevicesReadTheSameRecordAndHideTheSameTxn() {
         val record = snap(v1, 222, 221, Triple(a, 222, "P")).settled(a to 222)
         val (one, _) = device { record }; val (two, callsTwo) = device { if (it.has("ifVersion")) unchanged(v1, 222, 222).settled(a to 222) else record }

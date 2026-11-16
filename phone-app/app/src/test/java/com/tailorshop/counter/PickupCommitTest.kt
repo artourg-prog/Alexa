@@ -305,6 +305,13 @@ class PickupCommitTest {
         assertEquals("EXPIRED", p2.commitNow(tap(p2))!!.status); p2.sync(); assertEquals(1, s2.calls.size)
     }
 
+    @Test fun alreadyFromTheStatusReadAfterPendingIsASettledPickupNotAProblem() {
+        val s = Server().apply { ready += tx; masterOk = false }; val p = Pickups(device(), poster = s::post)
+        val id = tap(p); p.commitNow(id); s.ops[id] = tx to "ALREADY"
+        val out = p.sync()
+        assertEquals("ALREADY_PICKED_UP", status(p)); assertEquals(listOf(id), out.confirmed.map { it.id }); assertTrue(out.problems.isEmpty())
+    }
+
     @Test fun aLateAnswerNeverUndoesASettledTap() {
         val s = Server().apply { ready += tx }; val p = Pickups(device(), poster = s::post)
         val id = tap(p); p.sync()

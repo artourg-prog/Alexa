@@ -245,7 +245,11 @@ class Pickups(
                     if (s.isEmpty() || s == r.status || s == "UNKNOWN") continue // keep asking, same id
                     if (r.route == COMMIT && s == "QUEUED") continue          // recorded, MASTER not read back: still PENDING
                     r.status = s
-                    when (s) { "APPLIED" -> confirmed += r; in UNRESOLVED, "ALREADY_PICKED_UP" -> problems += r }
+                    when (s) {
+                        "APPLIED" -> confirmed += r
+                        "ALREADY_PICKED_UP" -> if (r.route == COMMIT) confirmed += r else problems += r // a commit: read back in MASTER
+                        in UNRESOLVED -> problems += r
+                    }
                 }
             }
         }
