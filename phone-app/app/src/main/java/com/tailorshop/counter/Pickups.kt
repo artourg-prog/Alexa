@@ -48,10 +48,16 @@ class Pickups(
     data class Req(val id: String, val receipt: String, val at: Long, var sent: Boolean = false, var status: String = "",
                    var resolved: Boolean = false, var sentAt: Long = 0L, var durable: Boolean = false, val txn: String = "",
                    val shown: String = "", // shown = the recorded spelling when it differs; only the plain number is sent
-                   var route: String = "") { // COMMIT = answered by pickupCommit; LEGACY = sent as pickupRequest; "" = not yet
+                   var route: String = "", // COMMIT = answered by pickupCommit; LEGACY = sent as pickupRequest; "" = not yet
+                   var orderSeq: Long = -1L) { // the server's order record seq in the commit answer (-1 = none): kept for the view watermark
         fun number() = shown.ifEmpty { receipt }
-        /** This tap is about that row: same number, and the same Txn whenever both are known (number only otherwise). */
-        fun about(receipt: String, txn: String) = this.receipt == Lookup.digits(receipt) && (this.txn.isEmpty() || txn.isEmpty() || this.txn == txn)
+        /**
+         * This tap is about that row: same number, and the same Txn whenever both are known (number only otherwise).
+         * A tap answered by pickupCommit is about its exact Txn only (Codex 6911309720): a stale READY row of the same order
+         * is covered by it while the published list catches up, but never a row with another or no Txn.
+         */
+        fun about(receipt: String, txn: String) = this.receipt == Lookup.digits(receipt) &&
+            if (route == COMMIT) this.txn == txn else (this.txn.isEmpty() || txn.isEmpty() || this.txn == txn)
     }
 
     /** What one sync found, for short messages: newly sent, confirmed by the tablet, needing a person, key refused. */
@@ -109,6 +115,8 @@ class Pickups(
 
         /** The truthful line under a receipt the phone has a tap for. */
         fun stateText(r: Req): String = when {
+            r.route == COMMIT && r.status == "APPLIED" -> "Picked up — saved in MASTER"
+            r.route == COMMIT && r.status == "ALREADY_PICKED_UP" -> "Already picked up — in MASTER"
             r.status == "APPLIED" -> "Picked up — confirmed by the tablet"
             r.status == "ALREADY_PICKED_UP" -> "Already picked up on the tablet"
             !r.durable -> "Picked up NOT saved on the phone — mark it on the tablet"
@@ -164,6 +172,9 @@ class Pickups(
         reqs.any { !it.resolved && it.status !in UNRESOLVED && it.about(receipt, txn) }
 
     /** The newest tap for a receipt (and its Txn when known), for the line under it. */
+    /** The newest tap for a receipt number, whatever its Txn: for counts only, never for a row's state. */
+    @Synchronized fun newest(receipt: String): Req? = reqs.filter { it.receipt == Lookup.digits(receipt) }.maxByOrNull { it.at }?.copy()
+
     @Synchronized fun latest(receipt: String, txn: String = ""): Req? =
         reqs.filter { it.about(receipt, txn) }.maxByOrNull { it.at }?.copy()
 
@@ -246,10 +257,11 @@ class Pickups(
         val res = post(url, JSONObject().put("secret", secret).put("mode", "pickupCommit").put("opId", r.id)
             .put("txn", r.txn).put("action", "pickup"))
         val result = res.optString("result")
+        val seq = res.optLong("orderSeq", -1L)
         val next = afterCommit(result) ?: return result // BUSY / FULL / DENIED / new: nothing changes, same opId next time
         synchronized(this) {
             if (r.status in FINAL) return result // a later answer already settled it (a sync and a tap asked at once)
-            r.status = next; r.route = COMMIT
+            r.status = next; r.route = COMMIT; if (seq >= 0) r.orderSeq = seq
             if (!r.sent) { r.sent = true; r.sentAt = System.currentTimeMillis() }
             save()
         }
@@ -305,7 +317,7 @@ class Pickups(
                 reqs += Req(getString("id"), getString("receipt"), getLong("at"), optBoolean("sent"), optString("status"),
                     optBoolean("resolved"), optLong("sentAt", if (optBoolean("sent")) getLong("at") else 0L), durable = true, txn = optString("txn"), shown = optString("shown"),
                     // Before the direct write every sent tap was a pickupRequest: it keeps being asked about that way.
-                    route = optString("route", if (optBoolean("sent")) LEGACY else ""))
+                    route = optString("route", if (optBoolean("sent")) LEGACY else ""), orderSeq = optLong("orderSeq", -1L))
             }
         } catch (e: Exception) {
             reqs.clear()
@@ -320,7 +332,7 @@ class Pickups(
         if (queueBlocked) { saveFailed = true; return false }
         val a = JSONArray()
         reqs.forEach { a.put(JSONObject().put("id", it.id).put("receipt", it.receipt).put("at", it.at).put("sent", it.sent)
-            .put("status", it.status).put("resolved", it.resolved).put("sentAt", it.sentAt).put("txn", it.txn).put("shown", it.shown).put("route", it.route)) }
+            .put("status", it.status).put("resolved", it.resolved).put("sentAt", it.sentAt).put("txn", it.txn).put("shown", it.shown).put("route", it.route).put("orderSeq", it.orderSeq)) }
         val ok = try {
             FileOutputStream(tmpFile).use { it.write(a.toString().toByteArray()); it.fd.sync() }
             replace(tmpFile, queueFile)

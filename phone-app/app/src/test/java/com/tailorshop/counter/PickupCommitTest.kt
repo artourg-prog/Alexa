@@ -238,6 +238,38 @@ class PickupCommitTest {
         assertTrue(s.mode("pickupCommit").isEmpty()); assertEquals(1, s.mode("pickupStatus").size)
     }
 
+    // Stale READY after COMMITTED (Codex 6911309720): the published list can still show the order Ready until it is republished.
+    // On the device that committed it, the exact Txn covers that stale row; a receipt number alone never does.
+    @Test fun aStaleReadyRowOfTheCommittedTxnIsCoveredUntilTheListCatchesUp() {
+        val s = Server().apply { ready += tx }; val p = Pickups(device(), poster = s::post)
+        val id = tap(p); p.commitNow(id)
+        // The re-read list still has 26490 / tx Ready: the row reads as picked up and offers no second button.
+        assertTrue(p.pendingFor("26490", tx))
+        val r = p.latest("26490", tx)!!
+        assertEquals(id, r.id); assertEquals("Picked up — saved in MASTER", Pickups.stateText(r)); assertEquals(221L, r.orderSeq)
+        // A Find row for the same order shows the same; it is not a new pickup request.
+        val e = FindLog.Entry("e1", 0, 0, "0000", "26490", tx, "READY", "CURRENT", "", false, 0)
+        assertEquals("Picked up — saved in MASTER", FindLog.line(e, r))
+        p.sync(); assertEquals(1, s.mode("pickupCommit").size)              // nothing more is sent for it
+    }
+
+    @Test fun theSameNumberWithAnotherOrNoTxnIsNeverCoveredByACommittedTap() {
+        val s = Server().apply { ready += tx; ready += tx2 }; val p = Pickups(device(), poster = s::post)
+        p.commitNow(tap(p))
+        assertFalse(p.pendingFor("26490", tx2)); assertEquals(null, p.latest("26490", tx2)) // a reused number: its own button
+        assertFalse(p.pendingFor("26490", "")); assertEquals(null, p.latest("26490", ""))   // a row without a Txn: not by number
+        val other = FindLog.Entry("e2", 0, 0, "0000", "26490", tx2, "READY", "CURRENT", "", false, 0)
+        assertFalse(FindLog.line(other, p.latest("26490", tx)).startsWith("Picked up"))
+        assertEquals("APPLIED", p.newest("26490")!!.status)                 // counts still see the tap by number
+        val id2 = tap(p, tx2); assertEquals("APPLIED", p.commitNow(id2)!!.status); assertEquals(2, s.masterWrites)
+    }
+
+    @Test fun theSavedOrderSeqSurvivesARestart() {
+        val d = device(); val s = Server().apply { ready += tx }
+        Pickups(d, poster = s::post).let { it.commitNow(tap(it)) }
+        assertEquals(221L, Pickups(d, poster = s::post).latest("26490", tx)!!.orderSeq)
+    }
+
     @Test fun aLateAnswerNeverUndoesASettledTap() {
         val s = Server().apply { ready += tx }; val p = Pickups(device(), poster = s::post)
         val id = tap(p); p.sync()

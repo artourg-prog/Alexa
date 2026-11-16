@@ -42,7 +42,7 @@ class QueueJob : JobService() {
         fun unfinished(finishes: Finishes, pickups: Pickups): Boolean =
             finishes.all().any { (it.scan !in Finishes.SCAN_FINAL || Finishes.reportPending(it) || it.sendSms && it.sms !in Finishes.SMS_FINAL) &&
                 !(it.scan == "UNVERIFIED" && it.createdMs < System.currentTimeMillis() - 24 * 3600_000L) } ||
-                pickups.pending().any { pickups.latest(it)?.status !in Pickups.DONE }
+                pickups.pending().any { pickups.newest(it)?.status !in Pickups.DONE }
     }
 
     override fun onStartJob(params: JobParameters): Boolean {

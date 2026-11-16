@@ -456,7 +456,7 @@ class TouchActivity : Activity() {
         val hourAgo = System.currentTimeMillis() - 3_600_000L
         fun stuck(i: Finishes.Item) = i.scan == "UNVERIFIED" && i.createdMs < hourAgo
         val pendingWork = finishes.all().count { !stuck(it) && (it.scan !in Finishes.SCAN_FINAL || Finishes.reportPending(it) || it.sendSms && it.sms !in Finishes.SMS_FINAL) }
-        val pendingPickups = pickups.pending().count { pickups.latest(it)?.status !in Pickups.DONE }
+        val pendingPickups = pickups.pending().count { pickups.newest(it)?.status !in Pickups.DONE }
         val workProblems = finishes.all().filter {
             it.scan in setOf("HELD", "REJECTED") || stuck(it) || it.sendSms && it.sms in Finishes.SMS_FINAL && it.sms != "SENT"
         }.map { "#${it.number()}: ${Finishes.scanText(it, false)} · ${Finishes.smsText(it, false)}" }
