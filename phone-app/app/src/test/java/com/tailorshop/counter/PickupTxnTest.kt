@@ -25,6 +25,7 @@ class PickupTxnTest {
         fun post(url: String, b: JSONObject): JSONObject { calls += b; return when (b.getString("mode")) {
             "pickupRequest" -> JSONObject().put("result", result)
             "pickupCommit" -> JSONObject().put("result", if (result == "QUEUED") "PENDING" else result).put("opId", b.getString("opId"))
+                .also { if (result == "FULL") it.put("retry", true) } // the waiting list is full: nothing saved, resend later
             else -> JSONObject().put("states", states)
         } }
         fun requests() = calls.filter { it.getString("mode") == "pickupRequest" || it.getString("mode") == "pickupCommit" }.map {

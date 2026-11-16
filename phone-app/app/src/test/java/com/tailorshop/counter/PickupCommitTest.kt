@@ -199,6 +199,22 @@ class PickupCommitTest {
         }
     }
 
+    @Test fun needsReviewAndAFullRecordAreFinalButAFullWaitingListIsRetried() {
+        for (answer in listOf("NEEDS_REVIEW", "FULL")) {
+            val s = Server().apply { ready += tx; forced = answer }; val p = Pickups(device(), poster = s::post)
+            val r = p.commitNow(tap(p))!!
+            assertEquals(answer, r.status); assertTrue(r.status in Pickups.UNRESOLVED); p.sync(); assertEquals(1, s.calls.size)
+        }
+        // FULL with retry: true = nothing was saved; the same opId goes again later.
+        var first = true
+        val d = device(); val ids = mutableListOf<String>()
+        val p = Pickups(d, poster = { _, body -> ids += body.optString("opId", body.getString("mode"))
+            if (first) { first = false; JSONObject().put("result", "FULL").put("retry", true) } else JSONObject().put("result", "COMMITTED") })
+        val id = tap(p)
+        assertEquals("", p.commitNow(id)!!.status); p.sync()
+        assertEquals("APPLIED", status(p)); assertEquals(listOf(id, id), ids)
+    }
+
     @Test fun anOrderNoLongerReadyIsNotRecorded() {
         val s = Server(); val p = Pickups(device(), poster = s::post)        // not on the server's ready list
         assertEquals("NOT_READY", p.commitNow(tap(p))!!.status); assertEquals(0, s.masterWrites); assertTrue(s.picked.isEmpty())

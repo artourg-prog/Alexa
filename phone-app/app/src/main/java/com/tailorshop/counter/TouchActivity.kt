@@ -42,7 +42,9 @@ class TouchActivity : Activity() {
     private lateinit var sheets: Sheets
     private lateinit var cache: OrderCache
     private lateinit var lists: ListReads
-    private val orders get() = lists.orders
+    // Pickups-Builder #8: the server's order record, read before the tabs; null = an older server / no answer (tabs as before).
+    @Volatile private var view: OrderView.View? = null
+    private val orders get() = OrderView.visible(lists.orders, view)
     private val loadedAt get() = lists.loadedAt
     private val offline get() = lists.offline
     private var resumed = false
@@ -285,11 +287,14 @@ class TouchActivity : Activity() {
     private fun noAccess() = lists.denied || !sheets.hasKey()
 
     private val indexFresh get() = lists.indexFresh
-    private val listAge get() = lists.listAge
+    private val listAge get() = OrderView.age(lists.listAge, view)
 
     // Every tab (ready list, Order Index, Sync Status) in one read; see ListReads. A failed read keeps the
     // last good copy and marks everything offline with that copy's age, so the screen never presents it as current.
-    private fun refreshLists(asked: Long = ListReads.monotonic()) = lists.refresh(asked)
+    private fun refreshLists(asked: Long = ListReads.monotonic()) {
+        view = pickups.snapshot(view) // first the record, then the tabs (contract 6911991764)
+        lists.refresh(asked)
+    }
 
     private fun lookup(id: String, action: String, value: String, asked: Long) {
         val number = Lookup.plainReceipt(value)

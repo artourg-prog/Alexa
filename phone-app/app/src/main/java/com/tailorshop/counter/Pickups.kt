@@ -67,7 +67,7 @@ class Pickups(
         // Final answers (Pickups API 5c50055) plus the phone's own NEEDS_CHECK.
         val DONE = setOf("APPLIED", "ALREADY_PICKED_UP")                                          // settled by the tablet
         val UNRESOLVED = setOf("NOT_FOUND", "AMBIGUOUS", "EXPIRED", "BAD_REQUEST", "NEEDS_CHECK",  // a person must check
-            "NOT_READY", "NOT_IN_MASTER")                                                          // pickupCommit's own
+            "NOT_READY", "NOT_IN_MASTER", "NEEDS_REVIEW", "FULL")                                  // pickupCommit's own
         const val COMMIT = "commit"
         const val LEGACY = "legacy"
         const val PENDING = "PENDING" // recorded on the server, MASTER not read back yet: not a pickup on screen
@@ -88,11 +88,12 @@ class Pickups(
          * pickupCommit reply -> new status, or null to keep the tap and resend the same opId (BUSY, FULL, FAILED, anything new).
          * ALREADY is the server's word that this order is picked up and in MASTER (Codex 6905341864: otherwise it says PENDING).
          */
-        fun afterCommit(result: String): String? = when (result) {
-            "COMMITTED" -> "APPLIED"
-            "ALREADY" -> "ALREADY_PICKED_UP"
-            PENDING -> PENDING
-            "NOT_READY", "NOT_IN_MASTER", "EXPIRED", "BAD_REQUEST" -> result
+        fun afterCommit(result: String, retry: Boolean = false): String? = when {
+            retry -> null // BUSY, or FULL with retry: nothing was saved; the same opId later
+            result == "COMMITTED" -> "APPLIED"
+            result == "ALREADY" -> "ALREADY_PICKED_UP"
+            result == PENDING -> PENDING
+            result in setOf("NOT_READY", "NOT_IN_MASTER", "NEEDS_REVIEW", "EXPIRED", "BAD_REQUEST", "FULL") -> result // final
             else -> null
         }
 
@@ -137,6 +138,8 @@ class Pickups(
             "EXPIRED" -> "#$receipt: too old — mark it on the tablet"
             "NOT_READY" -> "#$receipt: not on the ready list — look it up again"
             "NOT_IN_MASTER" -> "#$receipt: MASTER has no single row for this order — check MASTER"
+            "NEEDS_REVIEW" -> "#$receipt: recorded, but MASTER doesn't show the pickup — check MASTER"
+            "FULL" -> "#$receipt: the order record is full — mark it on the tablet"
             PENDING -> "#$receipt: recorded, MASTER not confirmed yet — check MASTER"
             else -> "#$receipt: sent, the tablet hasn't answered — check on the tablet"
         }
@@ -232,7 +235,7 @@ class Pickups(
                 if (next == "QUEUED") { r.sent = true; r.sentAt = System.currentTimeMillis(); r.route = LEGACY; sent += r } else problems += r
             }
         }
-        for (batch in batches(todo.filter { it.sent }.map { it.id })) { // after PENDING too: a small read, the server retries
+        for (batch in batches(todo.filter { it.sent && it.status !in FINAL }.map { it.id })) { // after PENDING too: a small read, the server retries
             val res = post(url, JSONObject().put("secret", secret).put("mode", "pickupStatus").put("requestIds", JSONArray(batch)))
             if (res.optString("result") == "DENIED") return out(true)
             val states = res.optJSONObject("states") ?: res.optJSONObject("statuses") ?: res
@@ -249,6 +252,16 @@ class Pickups(
         return out(false)
     }
 
+    /**
+     * The server's order record (OrderView), or null: not configured, no network, an older server (DENIED to this key),
+     * or a reply that doesn't check out. Read-only and small (UNCHANGED carries no picks). Network; off the main thread.
+     */
+    fun snapshot(prior: OrderView.View?): OrderView.View? = runCatching {
+        if (!configured()) return null
+        val cfg = JSONObject(configFile.readText().trim())
+        OrderView.parse(post(cfg.getString("url"), OrderView.request(cfg.getString("secret"), prior)), prior)
+    }.getOrNull()
+
     /** A tap that goes by pickupCommit: it has the row's Txn and was never sent the old way (only unsent taps are committed). */
     private fun commits(r: Req) = r.txn.isNotEmpty() && r.route != LEGACY
 
@@ -258,7 +271,7 @@ class Pickups(
             .put("txn", r.txn).put("action", "pickup"))
         val result = res.optString("result")
         val seq = res.optLong("orderSeq", -1L)
-        val next = afterCommit(result) ?: return result // BUSY / FULL / DENIED / new: nothing changes, same opId next time
+        val next = afterCommit(result, res.optBoolean("retry")) ?: return result // BUSY / FULL / DENIED / new: nothing changes, same opId next time
         synchronized(this) {
             if (r.status in FINAL) return result // a later answer already settled it (a sync and a tap asked at once)
             r.status = next; r.route = COMMIT; if (seq >= 0) r.orderSeq = seq
