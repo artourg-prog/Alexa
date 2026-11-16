@@ -132,6 +132,7 @@ class MainActivity:Activity() {
     private var lookupUntil=0L
     private var pickupCommitting=false
     private var undo:String?=null
+    private var undoTxn=""
     private var undoDeadline=0L
     private var finishId:String?=null
     private val zone=ZoneId.of("America/Los_Angeles")
@@ -475,9 +476,16 @@ class MainActivity:Activity() {
     }
     private fun commitPickup() {
         val number=undo?:return;undo=null;pickupCommitting=true;renderCards()
-        storage.execute { val ok=pickups.addOrReuse(number);main.post {
+        // Pickups-Builder #8: the exact Txn goes only when it is still the one ready order with this number on the list;
+        // otherwise (no Txn, reused or changed) the tap stays number-only, which the server never applies.
+        val plain=Lookup.digits(number);val same=orders.filter { Lookup.digits(it.receipt)==plain }
+        val txn=undoTxn.takeIf { t -> t.isNotEmpty() && same.size==1 && same.single().txn==t && same.single().ready }.orEmpty()
+        storage.execute { val ok=pickups.addOrReuse(number,txn)
+            val tap=if(ok && txn.isNotEmpty()) pickups.latest(plain,txn)?.let { pickups.commitNow(it.id) } else null
+            main.post {
             pickupCommitting=false
-            if(ok) { deck.remove(number);queue.text="#$number · queued, waiting for tablet confirmation" }
+            if(ok && tap!=null && tap.status in Pickups.UNRESOLVED) queue.text=Pickups.problemText(tap.number(),tap.status)
+            else if(ok) { deck.remove(number);queue.text="#$number · "+(tap?.let(Pickups::stateText)?:"queued, waiting for tablet confirmation") }
             else queue.text="#$number · could not save pickup confirmation; please retry"
             renderCards()
         } }
@@ -487,7 +495,7 @@ class MainActivity:Activity() {
         if(undo!=null) { undo=null;renderCards();return }
         val c=deck.current?:return
         if(!c.ready || !pickups.configured() || Lookup.digits(c.receipt) in pickups.pending())return
-        undo=c.receipt;undoDeadline=SystemClock.elapsedRealtime()+5000;renderCards()
+        undo=c.receipt;undoTxn=c.txn;undoDeadline=SystemClock.elapsedRealtime()+5000;renderCards()
     }
     private fun reviewProblems() {
         val workWarning=finishes.warning()

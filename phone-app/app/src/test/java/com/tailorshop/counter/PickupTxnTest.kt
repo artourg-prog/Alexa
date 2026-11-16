@@ -18,14 +18,18 @@ class PickupTxnTest {
     @get:Rule val tmp = TemporaryFolder()
     private val txA = "r-" + "a".repeat(32); private val txB = "r-" + "b".repeat(32)
 
+    // A tap with a Txn goes by pickupCommit (Pickups-Builder #8), one without by pickupRequest; requests() shows both in the
+    // old shape (requestId / txnId) so these Txn rules are checked on either route. QUEUED = accepted (PENDING for a commit).
     private class FakeServer {
         val calls = mutableListOf<JSONObject>(); var result = "QUEUED"; val states = JSONObject()
         fun post(url: String, b: JSONObject): JSONObject { calls += b; return when (b.getString("mode")) {
             "pickupRequest" -> JSONObject().put("result", result)
-            "pickupCommit" -> JSONObject().put("result", "DENIED") // a server before Pickups-Builder #8: the old request is used
+            "pickupCommit" -> JSONObject().put("result", if (result == "QUEUED") "PENDING" else result).put("opId", b.getString("opId"))
             else -> JSONObject().put("states", states)
         } }
-        fun requests() = calls.filter { it.getString("mode") == "pickupRequest" }
+        fun requests() = calls.filter { it.getString("mode") == "pickupRequest" || it.getString("mode") == "pickupCommit" }.map {
+            if (it.getString("mode") == "pickupRequest") it
+            else JSONObject().put("requestId", it.getString("opId")).put("txnId", it.getString("txn")) }
     }
 
     private fun setup(d: File) = File(d, "pickup-config.json").writeText("{\"url\":\"https://fake.test\",\"secret\":\"x\"}")

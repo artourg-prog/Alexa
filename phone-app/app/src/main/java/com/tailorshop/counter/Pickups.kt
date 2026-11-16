@@ -15,9 +15,12 @@ import java.util.UUID
 // `pickupCommit {opId, txn, action:"pickup"}` (opId = the tap's request id, the same on every resend). The server records
 // it through the Samsung tablets' guarded path and writes MASTER at once; it answers COMMITTED only after MASTER reads back,
 // PENDING when it is recorded and the server itself retries MASTER (no tablet or Daily Report needed), BUSY when nothing was
-// recorded (resend the same opId). PENDING is never a pickup on this screen: the same opId is asked again until COMMITTED.
-// A tap without a Txn, a tap already sent the old way, and any tap while the server doesn't know pickupCommit (an older
-// server answers DENIED to it) still use `pickupRequest`, which only the tablet applies (exactly one active order).
+// recorded (resend the same opId). PENDING is never a pickup on this screen: the server owns the write from there, and the
+// phone only asks pickupStatus (the same id; QUEUED until MASTER reads back, then APPLIED) until it is settled.
+// One route per tap (Sofia review 6905939137): DENIED never moves a tap to pickupRequest, since it can't tell an older server
+// from a refused key, and an id sent one way is never sent the other. This client is released only after the server.
+// A tap without a Txn, and a tap already sent the old way before this update, still use `pickupRequest`, which only the
+// tablet applies (exactly one active order): never the server, never by number alone.
 //
 // Safety rules (owner-approved pickup-safety task, reviewed):
 // - Nothing unconfirmed is ever dropped: offline, restarts and updates keep the queue. Unsent taps are
@@ -201,14 +204,12 @@ class Pickups(
             // Only taps already saved with their id may leave the phone.
             reqs.filter { it.durable && it.status !in FINAL }.toList()
         }
-        var commitKnown = true // false once the server answers DENIED to pickupCommit: older server, the old way this sync
-        for (r in todo.filter { !it.sent || it.route == COMMIT }) {
-            if (commitKnown && commits(r)) {
-                val result = commitOne(url, secret, r)
-                if (result == "DENIED") { if (r.route == COMMIT) return out(true); commitKnown = false }
-                else { synchronized(this) { when (r.status) { "APPLIED", "ALREADY_PICKED_UP" -> confirmed += r; in UNRESOLVED -> problems += r } }; continue }
+        for (r in todo.filter { !it.sent }) {
+            if (commits(r)) {
+                if (commitOne(url, secret, r) == "DENIED") return out(true) // kept unsent, same opId, same route next time
+                synchronized(this) { when (r.status) { "APPLIED", "ALREADY_PICKED_UP" -> confirmed += r; in UNRESOLVED -> problems += r } }
+                continue
             }
-            if (r.sent) continue // a PENDING commit is only ever asked again by pickupCommit
             val res = post(url, JSONObject().put("secret", secret).put("mode", "pickupRequest").put("requestId", r.id)
                 .put("receipt", r.receipt).put("revision", "").put("at", java.time.Instant.ofEpochMilli(r.at).toString())
                 .also { if (r.txn.isNotEmpty()) it.put("txnId", r.txn) })
@@ -220,7 +221,7 @@ class Pickups(
                 if (next == "QUEUED") { r.sent = true; r.sentAt = System.currentTimeMillis(); r.route = LEGACY; sent += r } else problems += r
             }
         }
-        for (batch in batches(todo.filter { it.sent && it.route != COMMIT }.map { it.id })) {
+        for (batch in batches(todo.filter { it.sent }.map { it.id })) { // after PENDING too: a small read, the server retries
             val res = post(url, JSONObject().put("secret", secret).put("mode", "pickupStatus").put("requestIds", JSONArray(batch)))
             if (res.optString("result") == "DENIED") return out(true)
             val states = res.optJSONObject("states") ?: res.optJSONObject("statuses") ?: res
@@ -228,6 +229,7 @@ class Pickups(
                 for (r in todo.filter { it.id in batch }) {
                     val s = states.optString(r.id, "")
                     if (s.isEmpty() || s == r.status || s == "UNKNOWN") continue // keep asking, same id
+                    if (r.route == COMMIT && s == "QUEUED") continue          // recorded, MASTER not read back: still PENDING
                     r.status = s
                     when (s) { "APPLIED" -> confirmed += r; in UNRESOLVED, "ALREADY_PICKED_UP" -> problems += r }
                 }
@@ -236,8 +238,8 @@ class Pickups(
         return out(false)
     }
 
-    /** A tap that goes by pickupCommit: it has the row's Txn and was never sent the old way. */
-    private fun commits(r: Req) = r.txn.isNotEmpty() && r.route != LEGACY && (r.route == COMMIT || !r.sent)
+    /** A tap that goes by pickupCommit: it has the row's Txn and was never sent the old way (only unsent taps are committed). */
+    private fun commits(r: Req) = r.txn.isNotEmpty() && r.route != LEGACY
 
     /** One pickupCommit for [r] with its own id as opId; returns the server's result (the status is kept on [r]). */
     private fun commitOne(url: String, secret: String, r: Req): String {

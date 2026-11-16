@@ -10,152 +10,238 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 
-// Direct MASTER write (Pickups-Builder #8, server contract of Pickups-Builder PR #9): a tap with a Txn goes as pickupCommit with
-// its own id as opId; only COMMITTED / ALREADY settle it; PENDING stays on screen and is asked again with the same opId; an older
-// server (DENIED to pickupCommit) gets the old pickupRequest. Fake server only: nothing here reaches a real service.
+// Direct MASTER write (Pickups-Builder #8; server contract of Pickups-Builder PR #9 @ 07f8f6c). A tap with a Txn goes as
+// pickupCommit with its own id as opId. Only COMMITTED / ALREADY (MASTER read back) settle it. After PENDING the server owns
+// the write and the phone only reads pickupStatus. One route per tap: DENIED never sends it as pickupRequest.
+// The fake below models the server's rules (opId repeat, one MASTER write per order, readback); nothing here reaches a real
+// service, and every value is synthetic.
 class PickupCommitTest {
     @get:Rule val tmp = TemporaryFolder()
     private val tx = "r-" + "c".repeat(32)
+    private val tx2 = "r-" + "d".repeat(32)
 
-    private class FakeServer {
+    /** One server shared by every device in a test. */
+    private class Server {
         val calls = mutableListOf<JSONObject>()
-        val commitAnswers = ArrayDeque<String>()   // next pickupCommit results; "THROW" = a lost reply
-        var commitDefault = "COMMITTED"
-        var requestResult = "QUEUED"; val states = JSONObject()
-        fun post(url: String, b: JSONObject): JSONObject { calls += JSONObject(b.toString()); return when (b.getString("mode")) {
-            "pickupCommit" -> { val r = commitAnswers.removeFirstOrNull() ?: commitDefault
-                if (r == "THROW") throw java.io.IOException("lost reply")
-                JSONObject().put("result", r).put("opId", b.getString("opId")).put("orderSeq", 221) }
-            "pickupRequest" -> JSONObject().put("result", requestResult)
-            else -> JSONObject().put("result", "OK").put("states", states)
-        } }
+        val ready = mutableSetOf<String>()               // txns on the ready list
+        val picked = mutableSetOf<String>()              // txns recorded as picked up (the order record)
+        val inMaster = mutableSetOf<String>()            // txns MASTER's own row reads back as picked up
+        val ops = mutableMapOf<String, Pair<String, String>>() // opId -> (txn, result)
+        val legacy = mutableListOf<String>()             // ids sent as pickupRequest
+        var masterWrites = 0
+        var masterOk = true                              // false: MASTER write fails, the server retries it later
+        var dropBefore = 0                               // requests lost before the server sees them
+        var dropAfter = 0                                // replies lost after the server did the work (lost ACK)
+        var busy = 0; var denied = false; var forced: String? = null
+
+        fun post(url: String, b: JSONObject): JSONObject {
+            calls += JSONObject(b.toString())
+            if (dropBefore > 0) { dropBefore--; throw java.io.IOException("no network") }
+            val reply = handle(b)
+            if (dropAfter > 0) { dropAfter--; throw java.io.IOException("reply lost") }
+            return reply
+        }
+
+        private fun writeMaster(t: String): Boolean { if (!masterOk) return false; if (inMaster.add(t)) masterWrites++; return true }
+
+        private fun handle(b: JSONObject): JSONObject = when (b.getString("mode")) {
+            "pickupCommit" -> {
+                val id = b.getString("opId"); val t = b.getString("txn")
+                val r = when {
+                    denied -> "DENIED"
+                    busy > 0 -> { busy--; "BUSY" }
+                    forced != null -> forced!!
+                    id in legacy -> "BAD_REQUEST"
+                    ops[id] != null && ops.getValue(id).first != t -> "BAD_REQUEST"
+                    ops[id] != null -> ops.getValue(id).second.let { if (it == "PENDING" && writeMaster(t)) "COMMITTED" else it }
+                    t in picked -> if (t in inMaster) "ALREADY" else "PENDING"
+                    t !in ready -> "NOT_READY"
+                    else -> { picked += t; ready -= t; if (writeMaster(t)) "COMMITTED" else "PENDING" }
+                }
+                if (r !in setOf("DENIED", "BUSY", "BAD_REQUEST") && forced == null) ops[id] = t to r
+                JSONObject().put("result", r).put("opId", id).put("orderSeq", 221)
+            }
+            "pickupStatus" -> {
+                val states = JSONObject(); val ids = b.getJSONArray("requestIds")
+                for (i in 0 until ids.length()) { val id = ids.getString(i); val op = ops[id]
+                    states.put(id, when {
+                        op == null -> if (id in legacy) "QUEUED" else "UNKNOWN"
+                        op.second == "PENDING" && writeMaster(op.first) -> { ops[id] = op.first to "COMMITTED"; "APPLIED" } // server retry
+                        op.second == "PENDING" -> "QUEUED"
+                        op.second == "COMMITTED" -> "APPLIED"
+                        op.second == "ALREADY" -> "ALREADY_PICKED_UP"
+                        else -> "NOT_FOUND"
+                    }) }
+                JSONObject().put("result", if (denied) "DENIED" else "OK").put("states", states)
+            }
+            "pickupRequest" -> { legacy += b.getString("requestId"); JSONObject().put("result", if (denied) "DENIED" else "QUEUED") }
+            else -> JSONObject().put("result", "DENIED")
+        }
+
         fun mode(m: String) = calls.filter { it.getString("mode") == m }
     }
 
-    private fun setup(): File = tmp.newFolder().also { File(it, "pickup-config.json").writeText("{\"url\":\"https://fake.test\",\"secret\":\"x\"}") }
-    private fun tap(p: Pickups): Pickups.Req { assertTrue(p.addOrReuse("26490", tx)); return p.latest("26490", tx)!! }
+    private fun device(): File = tmp.newFolder().also { File(it, "pickup-config.json").writeText("{\"url\":\"https://fake.test\",\"secret\":\"x\"}") }
+    private fun tap(p: Pickups, t: String = tx, number: String = "26490"): String { assertTrue(p.addOrReuse(number, t)); return p.latest(number, t)!!.id }
+    private fun status(p: Pickups, t: String = tx) = p.latest("26490", t)!!.status
 
     @Test fun aTapIsCommittedAtOnceWithOnlyTheSmallFields() {
-        val d = setup(); val s = FakeServer(); val p = Pickups(d, poster = s::post)
-        val r = p.commitNow(tap(p).id)!!
-        assertEquals("APPLIED", r.status); assertTrue(r.status in Pickups.DONE)
+        val s = Server().apply { ready += tx }; val p = Pickups(device(), poster = s::post)
+        val r = p.commitNow(tap(p))!!
+        assertEquals("APPLIED", r.status); assertEquals(1, s.masterWrites)
         val call = s.mode("pickupCommit").single()
         assertEquals(setOf("secret", "mode", "opId", "txn", "action"), call.keys().asSequence().toSet())
         assertEquals(r.id, call.getString("opId")); assertEquals(tx, call.getString("txn")); assertEquals("pickup", call.getString("action"))
+        call.remove("secret"); assertTrue("payload without the key: ${call.toString().length} B", call.toString().length <= 130)
         assertTrue(s.mode("pickupRequest").isEmpty())
-        call.remove("secret"); assertTrue("payload without the key: ${call.toString().length} B", call.toString().length < 150)
-        assertFalse(p.pendingFor("26490", tx) && p.latest("26490", tx)!!.status !in Pickups.DONE)
+        p.sync(); assertEquals(1, s.calls.size)                              // settled: nothing more is sent
     }
 
-    @Test fun aLostReplyIsResentWithTheSameOpIdAndNeverAsANewTap() {
-        val d = setup(); val s = FakeServer().apply { commitAnswers += "THROW"; commitAnswers += "THROW" }; val p = Pickups(d, poster = s::post)
-        val id = tap(p).id
-        assertEquals("", p.commitNow(id)!!.status)                         // network failure: nothing settled, still on the phone
-        runCatching { p.sync() }                                            // fails again
-        assertTrue(p.addOrReuse("26490", tx))                               // a second tap reuses the same request
+    @Test fun aLostAckAfterTheCommitIsResentWithTheSameOpIdAndNeverWritesTwice() {
+        val s = Server().apply { ready += tx; dropAfter = 2 }; val p = Pickups(device(), poster = s::post)
+        val id = tap(p)
+        assertEquals("", p.commitNow(id)!!.status)                          // done on the server, the reply was lost
+        assertTrue(p.pendingFor("26490", tx))                                // still on the phone, no second button
+        runCatching { p.sync() }                                             // lost again
         p.sync()
-        assertEquals("APPLIED", p.latest("26490", tx)!!.status)
-        assertEquals(3, s.mode("pickupCommit").size)
-        assertEquals(setOf(id), s.mode("pickupCommit").map { it.getString("opId") }.toSet())
-    }
-
-    @Test fun pendingStaysOnScreenAndIsAskedAgainBySameOpIdUntilMasterReadsBack() {
-        val d = setup(); val s = FakeServer().apply { commitAnswers += "PENDING"; commitAnswers += "PENDING" }; val p = Pickups(d, poster = s::post)
-        val id = tap(p).id
-        val r = p.commitNow(id)!!
-        assertEquals(Pickups.PENDING, r.status); assertFalse(r.status in Pickups.DONE)
-        assertTrue(p.pendingFor("26490", tx))                               // no second button, not a pickup either
-        assertEquals("Picked up — recorded, saving to MASTER", Pickups.stateText(r))
-        assertTrue(p.sync().confirmed.isEmpty())                            // still PENDING
-        val out = p.sync()                                                  // the server's retry has written MASTER
-        assertEquals("APPLIED", p.latest("26490", tx)!!.status); assertEquals(listOf(id), out.confirmed.map { it.id })
-        assertTrue(s.mode("pickupStatus").isEmpty()); assertTrue(s.mode("pickupRequest").isEmpty())
-        assertEquals(setOf(id), s.mode("pickupCommit").map { it.getString("opId") }.toSet())
-    }
-
-    @Test fun pendingSurvivesARestartAndKeepsItsOpId() {
-        val d = setup(); val s = FakeServer().apply { commitAnswers += "PENDING" }
-        val id = Pickups(d, poster = s::post).let { p -> val i = tap(p).id; p.commitNow(i); i }
-        val again = Pickups(d, poster = s::post)                            // the app restarted
-        assertEquals(Pickups.PENDING, again.latest("26490", tx)!!.status)
-        again.sync()
-        assertEquals("APPLIED", again.latest("26490", tx)!!.status)
-        assertEquals(listOf(id, id), s.mode("pickupCommit").map { it.getString("opId") })
-        assertEquals("commit", JSONArray(File(d, "pickup-queue.json").readText()).getJSONObject(0).getString("route"))
-    }
-
-    @Test fun busyRecordsNothingAndTheSameOpIdIsSentAgain() {
-        val d = setup(); val s = FakeServer().apply { commitAnswers += "BUSY"; commitAnswers += "FULL" }; val p = Pickups(d, poster = s::post)
-        val id = tap(p).id
-        assertEquals("", p.commitNow(id)!!.status); p.sync(); p.sync()
-        assertEquals("APPLIED", p.latest("26490", tx)!!.status)
+        assertEquals("APPLIED", status(p)); assertEquals(1, s.masterWrites)
         assertEquals(listOf(id, id, id), s.mode("pickupCommit").map { it.getString("opId") })
     }
 
-    @Test fun alreadyPickedUpInMasterSettlesTheTap() {
-        val d = setup(); val s = FakeServer().apply { commitDefault = "ALREADY" }; val p = Pickups(d, poster = s::post)
-        assertEquals("ALREADY_PICKED_UP", p.commitNow(tap(p).id)!!.status)
-        assertTrue(p.toCheck().isEmpty())
+    @Test fun aRequestLostBeforeTheServerIsSentAgainUnderTheSameOpId() {
+        val s = Server().apply { ready += tx; dropBefore = 1 }; val p = Pickups(device(), poster = s::post)
+        val id = tap(p)
+        assertEquals("", p.commitNow(id)!!.status); assertEquals(0, s.masterWrites)
+        p.sync()
+        assertEquals("APPLIED", status(p)); assertEquals(1, s.masterWrites)
+        assertEquals(setOf(id), s.mode("pickupCommit").map { it.getString("opId") }.toSet())
     }
 
-    @Test fun notReadyAndNotInMasterAreActionableAndNeverPickups() {
-        for (answer in listOf("NOT_READY", "NOT_IN_MASTER", "EXPIRED")) {
-            val d = setup(); val s = FakeServer().apply { commitDefault = answer }; val p = Pickups(d, poster = s::post)
-            val r = p.commitNow(tap(p).id)!!
+    @Test fun aRepeatTapIsTheSameOperation() {
+        val s = Server().apply { ready += tx; dropBefore = 1 }; val p = Pickups(device(), poster = s::post)
+        val id = tap(p); p.commitNow(id)
+        assertEquals(id, tap(p))                                             // the second tap reuses the saved request
+        p.commitNow(id)
+        assertEquals("APPLIED", status(p)); assertEquals(1, s.masterWrites)
+        assertEquals(setOf(id), s.mode("pickupCommit").map { it.getString("opId") }.toSet())
+    }
+
+    @Test fun afterPendingThePhoneOnlyReadsTheStatusAndTheServerFinishes() {
+        val s = Server().apply { ready += tx; masterOk = false }; val p = Pickups(device(), poster = s::post)
+        val id = tap(p)
+        val r = p.commitNow(id)!!
+        assertEquals(Pickups.PENDING, r.status); assertFalse(r.status in Pickups.DONE)
+        assertTrue(p.pendingFor("26490", tx))                                // the row stays, no second button
+        assertEquals("Picked up — recorded, saving to MASTER", Pickups.stateText(r))
+        assertTrue(p.sync().confirmed.isEmpty()); assertEquals(Pickups.PENDING, status(p)) // QUEUED: still PENDING
+        s.masterOk = true
+        val out = p.sync()
+        assertEquals("APPLIED", status(p)); assertEquals(listOf(id), out.confirmed.map { it.id }); assertEquals(1, s.masterWrites)
+        assertEquals(1, s.mode("pickupCommit").size)                         // never resubmitted after acceptance
+        assertEquals(2, s.mode("pickupStatus").size); assertTrue(s.mode("pickupRequest").isEmpty())
+    }
+
+    @Test fun pendingSurvivesARestartAndIsStillAskedByItsId() {
+        val d = device(); val s = Server().apply { ready += tx; masterOk = false }
+        val id = Pickups(d, poster = s::post).let { p -> val i = tap(p); p.commitNow(i); i }
+        val again = Pickups(d, poster = s::post)                             // the app restarted
+        assertEquals(Pickups.PENDING, status(again))
+        assertEquals("commit", JSONArray(File(d, "pickup-queue.json").readText()).getJSONObject(0).getString("route"))
+        s.masterOk = true; again.sync()
+        assertEquals("APPLIED", status(again)); assertEquals(1, s.masterWrites)
+        assertEquals(id, s.mode("pickupStatus").single().getJSONArray("requestIds").getString(0))
+    }
+
+    @Test fun busyRecordsNothingAndTheSameOpIdIsSentAgain() {
+        val s = Server().apply { ready += tx; busy = 2 }; val p = Pickups(device(), poster = s::post)
+        val id = tap(p)
+        assertEquals("", p.commitNow(id)!!.status); p.sync(); p.sync()
+        assertEquals("APPLIED", status(p)); assertEquals(1, s.masterWrites)
+        assertEquals(listOf(id, id, id), s.mode("pickupCommit").map { it.getString("opId") })
+    }
+
+    @Test fun twoDevicesTappingTheSameOrderWriteMasterOnce() {
+        val s = Server().apply { ready += tx }
+        val a = Pickups(device(), poster = s::post); val b = Pickups(device(), poster = s::post)
+        val ia = tap(a); val ib = tap(b)                                     // both showed it Ready
+        assertEquals("APPLIED", a.commitNow(ia)!!.status)
+        assertEquals("ALREADY_PICKED_UP", b.commitNow(ib)!!.status)          // the other device's pickup, read back in MASTER
+        assertEquals(1, s.masterWrites)
+        assertTrue(a.toCheck().isEmpty()); assertTrue(b.toCheck().isEmpty())
+    }
+
+    @Test fun theSecondDeviceWaitsWhileTheFirstDevicesMasterWriteIsPending() {
+        val s = Server().apply { ready += tx; masterOk = false }
+        val a = Pickups(device(), poster = s::post); val b = Pickups(device(), poster = s::post)
+        val ia = tap(a); val ib = tap(b)
+        assertEquals(Pickups.PENDING, a.commitNow(ia)!!.status)
+        assertEquals(Pickups.PENDING, b.commitNow(ib)!!.status)              // ALREADY only once MASTER shows it
+        s.masterOk = true; a.sync(); b.sync()
+        assertEquals("APPLIED", status(a)); assertEquals("APPLIED", status(b)); assertEquals(1, s.masterWrites)
+    }
+
+    @Test fun twoDifferentOrdersWithTheSameNumberStayApart() {
+        val s = Server().apply { ready += tx; ready += tx2 }; val p = Pickups(device(), poster = s::post)
+        p.commitNow(tap(p, tx))
+        assertEquals("APPLIED", status(p, tx)); assertFalse(p.pendingFor("26490", tx2))
+        assertTrue(tx2 in s.ready)                                           // the other order is untouched
+    }
+
+    @Test fun finalServerResultsAreActionableAndNeverResent() {
+        for (answer in listOf("NOT_READY", "NOT_IN_MASTER", "EXPIRED", "BAD_REQUEST")) {
+            val s = Server().apply { ready += tx; forced = answer }; val p = Pickups(device(), poster = s::post)
+            val r = p.commitNow(tap(p))!!
             assertEquals(answer, r.status); assertTrue(r.status in Pickups.UNRESOLVED)
             assertEquals(listOf(r.id), p.toCheck().map { it.id })
-            assertFalse(p.pendingFor("26490", tx))                          // the row may be looked up and tapped again
+            assertFalse(p.pendingFor("26490", tx))                           // may be looked up and tapped again
             assertTrue(Pickups.problemText(r.number(), r.status).startsWith("#26490: "))
-            p.sync(); assertEquals(1, s.mode("pickupCommit").size)          // a final answer is never resent
+            p.sync(); assertEquals(1, s.calls.size)
         }
     }
 
-    @Test fun anOlderServerGetsTheOldRequestUnderTheSameId() {
-        val d = setup(); val s = FakeServer().apply { commitDefault = "DENIED" }; val p = Pickups(d, poster = s::post)
-        val id = tap(p).id
-        assertEquals("", p.commitNow(id)!!.status)                          // DENIED to pickupCommit: left for the queue
-        val out = p.sync()
-        assertFalse(out.denied)
-        assertEquals(id, s.mode("pickupRequest").single().getString("requestId"))
-        assertEquals("Picked up — sent, waiting for the tablet", Pickups.stateText(p.latest("26490", tx)!!))
-        s.calls.clear(); s.commitDefault = "COMMITTED"; s.states.put(id, "APPLIED"); p.sync()
-        assertTrue(s.mode("pickupCommit").isEmpty())                        // a tablet request stays one: asked by pickupStatus
-        assertEquals("APPLIED", p.latest("26490", tx)!!.status)
+    @Test fun anOrderNoLongerReadyIsNotRecorded() {
+        val s = Server(); val p = Pickups(device(), poster = s::post)        // not on the server's ready list
+        assertEquals("NOT_READY", p.commitNow(tap(p))!!.status); assertEquals(0, s.masterWrites); assertTrue(s.picked.isEmpty())
     }
 
-    @Test fun aRefusedKeyAfterPendingIsReportedAsRefused() {
-        val d = setup(); val s = FakeServer().apply { commitAnswers += "PENDING"; commitDefault = "DENIED" }; val p = Pickups(d, poster = s::post)
-        p.commitNow(tap(p).id)
+    @Test fun deniedNeverMovesATapToTheTabletRoute() {
+        val s = Server().apply { ready += tx; denied = true }; val p = Pickups(device(), poster = s::post)
+        val id = tap(p)
+        assertEquals("", p.commitNow(id)!!.status)
         assertTrue(p.sync().denied)
-        assertTrue(s.mode("pickupRequest").isEmpty())
-        assertEquals(Pickups.PENDING, p.latest("26490", tx)!!.status)
+        assertTrue(s.mode("pickupRequest").isEmpty())                        // no second route, ever
+        s.denied = false; p.sync()                                           // key restored / server updated
+        assertEquals("APPLIED", status(p)); assertEquals(setOf(id), s.mode("pickupCommit").map { it.getString("opId") }.toSet())
+    }
+
+    @Test fun aRefusedKeyAfterPendingIsReportedAndTheTapKept() {
+        val s = Server().apply { ready += tx; masterOk = false }; val p = Pickups(device(), poster = s::post)
+        p.commitNow(tap(p)); s.denied = true
+        assertTrue(p.sync().denied)
+        assertEquals(Pickups.PENDING, status(p)); assertTrue(s.mode("pickupRequest").isEmpty())
     }
 
     @Test fun aTapWithoutTxnNeverUsesPickupCommit() {
-        val d = setup(); val s = FakeServer(); val p = Pickups(d, poster = s::post)
+        val s = Server(); val p = Pickups(device(), poster = s::post)
         assertTrue(p.addOrReuse("26490", "")); val id = p.latest("26490")!!.id
         p.commitNow(id); p.sync()
-        assertTrue(s.mode("pickupCommit").isEmpty())
-        assertEquals(id, s.mode("pickupRequest").single().getString("requestId"))
+        assertTrue(s.mode("pickupCommit").isEmpty()); assertEquals(listOf(id), s.legacy)
     }
 
     @Test fun aTapSentTheOldWayBeforeTheUpdateIsStillAskedTheOldWay() {
-        val d = setup()
+        val d = device()
         File(d, "pickup-queue.json").writeText(JSONArray().put(JSONObject().put("id", "0a0b0c0d-0000-4000-8000-000000000001")
             .put("receipt", "26490").put("at", System.currentTimeMillis()).put("sent", true).put("status", "QUEUED")
             .put("sentAt", System.currentTimeMillis()).put("txn", tx)).toString())
-        val s = FakeServer(); val p = Pickups(d, poster = s::post)
-        p.sync()
-        assertTrue(s.mode("pickupCommit").isEmpty())
-        assertEquals(1, s.mode("pickupStatus").size)
+        val s = Server().apply { ready += tx }; val p = Pickups(d, poster = s::post)
+        p.sync(); p.commitNow("0a0b0c0d-0000-4000-8000-000000000001")
+        assertTrue(s.mode("pickupCommit").isEmpty()); assertEquals(1, s.mode("pickupStatus").size)
     }
 
     @Test fun aLateAnswerNeverUndoesASettledTap() {
-        val d = setup(); val s = FakeServer(); val p = Pickups(d, poster = s::post)
-        val id = tap(p).id
-        p.sync()                                                            // COMMITTED by the queue first
-        s.commitDefault = "PENDING"
-        assertEquals("APPLIED", p.commitNow(id)!!.status)                   // a settled tap is not sent again
-        assertEquals(1, s.mode("pickupCommit").size)
+        val s = Server().apply { ready += tx }; val p = Pickups(device(), poster = s::post)
+        val id = tap(p); p.sync()
+        s.forced = "PENDING"
+        assertEquals("APPLIED", p.commitNow(id)!!.status); assertEquals(1, s.mode("pickupCommit").size)
     }
 }
