@@ -22,6 +22,7 @@ class PickupTxnTest {
         val calls = mutableListOf<JSONObject>(); var result = "QUEUED"; val states = JSONObject()
         fun post(url: String, b: JSONObject): JSONObject { calls += b; return when (b.getString("mode")) {
             "pickupRequest" -> JSONObject().put("result", result)
+            "pickupCommit" -> JSONObject().put("result", "DENIED") // a server before Pickups-Builder #8: the old request is used
             else -> JSONObject().put("states", states)
         } }
         fun requests() = calls.filter { it.getString("mode") == "pickupRequest" }

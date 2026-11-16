@@ -436,9 +436,17 @@ class TouchActivity : Activity() {
         if (!OrderIndex.pickupAllowed(line)) { reply(id, error("Pickup not recorded: $line.")); return }
         if (orders.none { Lookup.digits(it.receipt) == number && it.txn == txn && it.ready }) { reply(id, error("This order changed. Look it up again.")); return }
         if (!pickups.addOrReuse(recorded, txn)) { reply(id, error("Pickup not saved on this phone. Please retry.")); return }
-        val request = pickups.latest(number, txn)!!
+        // Pickups-Builder #8: straight to MASTER while the person waits (one small pickupCommit, the tap's own id as opId).
+        // Anything not settled here (no network, BUSY, PENDING, an older server) is carried on by the queue with the same id.
+        val started = android.os.SystemClock.elapsedRealtime()
+        val request = pickups.latest(number, txn)!!.let { pickups.commitNow(it.id) ?: it }
+        android.util.Log.d("TailorCounter", "pickup commit ${request.id.take(8)}: ${request.status.ifEmpty { "not sent" }} " +
+            "in ${android.os.SystemClock.elapsedRealtime() - started} ms")
+        if (request.status in Pickups.UNRESOLVED) { reply(id, error(Pickups.problemText(request.number(), request.status) + ".")); synchronizeQueues(); return }
         reply(id, JSONObject().put("ok", true).put("number", request.number()).put("status", request.status)
             .put("message", Pickups.stateText(request)))
+        // Recorded in MASTER: read the lists again so the collected receipt leaves the screen (the server republishes them).
+        if (request.status in Pickups.DONE) runCatching { refreshLists() }
         synchronizeQueues()
     }
 
