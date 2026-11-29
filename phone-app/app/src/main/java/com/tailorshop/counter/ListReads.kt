@@ -44,7 +44,9 @@ class ListReads(
      * the last good copy and says so; it throws only when there is no copy at all. The lock is held only to look and to
      * keep a result, never across the network, and a result older than the one in use is dropped.
      */
-    fun refresh(asked: Long = ticks()) {
+    fun refresh(asked: Long = ticks()) = SofiaTrace.work("sofia_lists_refresh") { refreshObserved(asked) }
+
+    private fun refreshObserved(asked: Long) {
         synchronized(this) { if (!offline && loadedAt != 0L && goodStartedAt >= asked) return }
         val start = ticks()
         val lists = try { fetch() } catch (e: Exception) { failed(start, e); return }
@@ -54,8 +56,13 @@ class ListReads(
         val done = clock()
         val age = ListAge.of(lists.sync, ZonedDateTime.ofInstant(Instant.ofEpochMilli(done), ZONE))
         synchronized(this) {
-            if (start < appliedStartedAt) return // a read that started later already answered
-            runCatching { keep(lists.rows, done, age.asOf) } // a full disk never turns a good read into "offline"
+            if (start < appliedStartedAt) {
+                com.tailoring24.diagnostics.OperationTrace.mark("sofia_lists_refresh", "", "stale_result", 0)
+                return
+            } // a read that started later already answered
+            runCatching { keep(lists.rows, done, age.asOf) }.onFailure {
+                com.tailoring24.diagnostics.OperationTrace.mark("sofia_list_cache", "", "failed", 0)
+            } // a full disk never turns a good read into "offline"
             orders = parsed; loadedAt = done; index = OrderIndex.withHistory(idx, picked); indexFresh = true
             listAge = age
             offline = false; denied = false; goodStartedAt = start; appliedStartedAt = start
@@ -67,6 +74,7 @@ class ListReads(
             if (start >= appliedStartedAt) {
                 offline = true; indexFresh = false; appliedStartedAt = start
                 denied = e is Sheets.KeyMissing || e.message == "HTTP 403"
+                com.tailoring24.diagnostics.OperationTrace.detail("sofia_orders_read", "", "failed", "access_denied", if (denied) 1 else 0, "cache_available", if (loadedAt > 0) 1 else 0)
                 // The copy's own age: the tablet's last publish when known, else when it was read here, saying so (the data
                 // itself can be older than that read).
                 listAge = ListAge.Status(ListAge.Level.UNKNOWN, listAge.asOf.ifEmpty { if (loadedAt == 0L) "" else readHere(loadedAt) })

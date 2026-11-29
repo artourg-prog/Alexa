@@ -298,7 +298,12 @@ class TouchActivity : Activity() {
         lists.refresh(asked)
     }
 
-    private fun lookup(id: String, action: String, value: String, asked: Long) {
+    private fun lookup(id: String, action: String, value: String, asked: Long) = SofiaTrace.work("sofia_lookup_request") {
+        com.tailoring24.diagnostics.OperationTrace.mark("sofia_lookup_queue", "", "measured", (ListReads.monotonic()-asked).coerceAtLeast(0))
+        lookupObserved(id, action, value, asked)
+    }
+
+    private fun lookupObserved(id: String, action: String, value: String, asked: Long) {
         val number = Lookup.plainReceipt(value)
         if (!number.matches(Regex("[0-9]{3,9}"))) {
             reply(id, error(if (action == "find") "Enter a receipt number or the last four phone digits." else "Enter a receipt number."))
@@ -312,6 +317,7 @@ class TouchActivity : Activity() {
         // answer "No matching receipt" while its tap was waiting or settled; owner report 11-01, last four 5502).
         val query = if (action == "find") Lookup.pickupQuery(number) else Query.Receipt(number)
         val results = Lookup.find(query, orders)
+        com.tailoring24.diagnostics.OperationTrace.detail("sofia_lookup", "", "answered", "matches", results.size, "cached_orders", orders.size, "offline", if (offline) 1 else 0)
         // A miss is only an answer when the list is fresh: if the read failed, say so instead of a false
         // "no matching receipt" from an old copy (the 0.41 rule).
         if (action == "find" && results.isEmpty() && offline) {
@@ -591,7 +597,7 @@ class TouchActivity : Activity() {
 
     private fun settings() {
         AlertDialog.Builder(this).setTitle("Sofia ${Updater.versionName(this)}")
-            .setItems(arrayOf("Check for update", "Refresh orders", "Pending work", "Repeat announcement", "Due voice (male English)", "Find history")) { _, which ->
+            .setItems(arrayOf("Check for update", "Refresh orders", "Pending work", "Repeat announcement", "Due voice (male English)", "Find history", "Send diagnostics over Wi-Fi", "Automatic diagnostics after 7 PM: " + if(WifiDiagnostics.automatic(this)) "ON" else "OFF")) { _, which ->
                 when (which) {
                     0 -> {
                         val box = AlertDialog.Builder(this).setTitle("Sofia update").setMessage("Checking…").setPositiveButton("Close", null).showDialog()
@@ -610,6 +616,11 @@ class TouchActivity : Activity() {
                     }
                     3 -> speak(lastSpoken, lastMale)?.let(::voiceProblem)
                     4 -> chooseDueVoice()
+                    6 -> {
+                        val box=AlertDialog.Builder(this).setTitle("Diagnostics").setMessage("Preparing diagnostics...").setPositiveButton("Close",null).showDialog()
+                        WifiDiagnostics.send(this) { message -> if(!destroyed) box.setMessage(message) }
+                    }
+                    7 -> WifiDiagnostics.automatic(this,!WifiDiagnostics.automatic(this))
                     5 -> AlertDialog.Builder(this).setTitle("Find history")
                         .setMessage(findLog.history().joinToString("\n\n", transform = FindLog::historyLine).ifEmpty { "No searches kept yet." })
                         .setPositiveButton("Close", null).showDialog()
@@ -617,7 +628,7 @@ class TouchActivity : Activity() {
             }.setNegativeButton("Close", null).showDialog()
     }
 
-    private fun error(message: String) = JSONObject().put("ok", false).put("error", message)
+    private fun error(message: String): JSONObject { SofiaTrace.error(message); return JSONObject().put("ok", false).put("error", message) }
 }
 
 

@@ -318,7 +318,14 @@ class Finishes(
                     if(reportPending(i)) { i.reportState="UNCONFIRMED";i.reportReason="Connection unavailable; Daily Report save not confirmed" }
                 }
             }
-            if (i != before) changed += i.copy()
+            if (i != before) {
+                changed += i.copy()
+                com.tailoring24.diagnostics.OperationTrace.detail("sofia_finish_progress", i.scanId, "observed",
+                    "scan_done", if (i.scan in SCAN_FINAL) 1 else 0,
+                    "report_pending", if (reportPending(i)) 1 else 0,
+                    "sms_pending", if (i.sendSms && i.sms !in SMS_FINAL) 1 else 0,
+                    "age_ms", (System.currentTimeMillis() - i.createdMs).coerceAtLeast(0))
+            }
         }
         synchronized(this) { save() }
         return changed
@@ -341,7 +348,10 @@ class Finishes(
     }
 
     // Apps Script answers a POST with a redirect to the result, which must be fetched with GET.
-    private fun post(url: String, body: JSONObject): JSONObject {
+    private fun post(url: String, body: JSONObject): JSONObject =
+        SofiaTrace.post("sofia_finish_server", body) { postObserved(url, body) }
+
+    private fun postObserved(url: String, body: JSONObject): JSONObject {
         poster?.let { return it(url, body) }
         var c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = TIMEOUT_MS; c.readTimeout = TIMEOUT_MS
@@ -418,6 +428,7 @@ class Finishes(
             replace(tmpFile, queueFile)
         } catch (e: Exception) { false }
         saveFailed = !ok
+        if (!ok) com.tailoring24.diagnostics.OperationTrace.mark("sofia_finish_local_save", "", "failed", 0)
         if (ok) items.forEach { it.durable = true }
         return ok
     }

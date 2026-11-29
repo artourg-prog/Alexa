@@ -51,10 +51,14 @@ class QueueJob : JobService() {
             try {
                 val finishes = Queues.finishes(this); val pickups = Queues.pickups(this)
                 if (Queues.syncing.compareAndSet(false, true)) {
-                    try { runCatching { finishes.sync() }; runCatching { pickups.sync() } } finally { Queues.syncing.set(false) }
+                    try {
+                        runCatching { finishes.sync() }.onFailure { com.tailoring24.diagnostics.OperationTrace.mark("sofia_finish_sync", "", "failed", 0) }
+                        runCatching { pickups.sync() }.onFailure { com.tailoring24.diagnostics.OperationTrace.mark("sofia_pickup_sync", "", "failed", 0) }
+                    } finally { Queues.syncing.set(false) }
                 }
                 Queues.findLog(this).settleTaps({ e -> pickups.latest(e.receipt, e.txn) }) // before a settled tap ages out of its queue
                 again = unfinished(finishes, pickups)
+                com.tailoring24.diagnostics.OperationTrace.mark("sofia_background_queue", "", if (again) "still_pending" else "empty", 0)
             } catch (e: Throwable) { again = true; Log.d("TailorCounter", "queue job: ${e.javaClass.simpleName}") }
             jobFinished(params, false)
             if (again) schedule(applicationContext, 60_000)

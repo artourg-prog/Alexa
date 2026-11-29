@@ -19,7 +19,10 @@ class GoogleAuth(private val keyFile: File, private val scope: String) {
         private const val TOKEN_URL = "https://oauth2.googleapis.com/token"
         const val TIMEOUT_MS = 8000
 
-        fun http(url: String, form: String?, auth: String?, timeoutMs: Int = TIMEOUT_MS): ByteArray {
+        fun http(url: String, form: String?, auth: String?, timeoutMs: Int = TIMEOUT_MS): ByteArray =
+            SofiaTrace.work(if(url==TOKEN_URL) "sofia_google_token" else "sofia_google_request") { httpObserved(url, form, auth, timeoutMs) }
+
+        private fun httpObserved(url: String, form: String?, auth: String?, timeoutMs: Int): ByteArray {
             val c = URL(url).openConnection() as HttpURLConnection
             c.connectTimeout = timeoutMs
             c.readTimeout = timeoutMs
@@ -31,6 +34,7 @@ class GoogleAuth(private val keyFile: File, private val scope: String) {
                 c.outputStream.use { it.write(form.toByteArray()) }
             }
             val code = c.responseCode
+            com.tailoring24.diagnostics.OperationTrace.detail("sofia_google_reply", "", if (code in 200..299) "received" else "http_error", "code", code)
             val body = (if (code in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
             if (code !in 200..299) throw Exception("HTTP $code")
             return body
@@ -46,7 +50,7 @@ class GoogleAuth(private val keyFile: File, private val scope: String) {
         val now = System.currentTimeMillis() / 1000
         token?.let { if (now < tokenExpires - 60) return it }
         if (!keyFile.isFile) throw KeyMissing()
-        val key = JSONObject(keyFile.readText().trimStart('﻿').trim())
+        val key = JSONObject(keyFile.readText().trimStart('\uFEFF').trim())
         val email = key.getString("client_email")
         val pem = key.getString("private_key")
         val der = Base64.getMimeDecoder().decode(

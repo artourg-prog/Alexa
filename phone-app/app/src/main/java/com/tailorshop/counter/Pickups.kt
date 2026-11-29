@@ -306,7 +306,10 @@ class Pickups(
     @Synchronized private fun latestById(id: String): Req? = reqs.firstOrNull { it.id == id }?.copy()
 
     // Apps Script answers a POST with a redirect to the result, which must be fetched with GET.
-    private fun post(url: String, body: JSONObject): JSONObject {
+    private fun post(url: String, body: JSONObject): JSONObject =
+        SofiaTrace.post("sofia_pickup_server", body) { postObserved(url, body) }
+
+    private fun postObserved(url: String, body: JSONObject): JSONObject {
         poster?.let { return it(url, body) }
         var c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = TIMEOUT_MS; c.readTimeout = TIMEOUT_MS
