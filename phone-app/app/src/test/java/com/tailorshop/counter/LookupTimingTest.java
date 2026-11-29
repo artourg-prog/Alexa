@@ -1,0 +1,10 @@
+package com.tailorshop.counter;
+import java.util.concurrent.atomic.AtomicLong;
+import org.junit.Test;import static org.junit.Assert.*;
+public class LookupTimingTest {
+ @Test public void queueAndEachReadStageHaveTheirOwnElapsedTime(){AtomicLong c=new AtomicLong(2500);LookupTiming t=new LookupTiming(0,c::get,"2026-11-28",1);t.start();c.set(3500);t.record(2500,false);c.set(4000);t.sheets(3500,false);t.result(LookupTiming.Result.ANSWERED);LookupTiming.Sample s=t.finish();assertEquals(2500,s.queueMs);assertEquals(1000,s.recordMs);assertEquals(500,s.sheetsMs);assertEquals(4000,s.totalMs);assertFalse(s.slow());assertFalse(s.error());}
+ @Test public void overlappingReadsCannotBorrowAnotherRequestsMeasurements(){AtomicLong c=new AtomicLong(100);LookupTiming a=new LookupTiming(0,c::get,"2026-11-28",1),b=new LookupTiming(0,c::get,"2026-11-28",2);a.start();c.set(200);b.start();c.set(300);b.record(200,false);c.set(900);a.record(100,false);assertEquals(800,a.sample().recordMs);assertEquals(100,b.sample().recordMs);assertNotEquals(a.ref,b.ref);}
+ @Test public void failedStageRetainsItsDuration(){AtomicLong c=new AtomicLong(0);LookupTiming t=new LookupTiming(0,c::get,"2026-11-28",1);t.start();c.set(7000);t.record(0,true);t.result(LookupTiming.Result.UNAVAILABLE);LookupTiming.Sample s=t.finish();assertTrue(s.slow());assertTrue(s.error());assertTrue(s.recordFailed);assertEquals(7000,s.recordMs);assertEquals(0,s.sheetsMs);}
+ @Test public void watchdogIncludesQueuedTimeAndFiresOnce(){AtomicLong c=new AtomicLong(9999);LookupTiming t=new LookupTiming(0,c::get,"2026-11-28",1);assertFalse(t.watchdog());c.set(10000);assertTrue(t.watchdog());assertFalse(t.watchdog());assertEquals(10000,t.sample().queueMs);t.finish();assertFalse(t.watchdog());assertNull(t.finish());}
+ @Test public void invalidInputIsSeparateFromOperationalError(){AtomicLong c=new AtomicLong(0);LookupTiming t=new LookupTiming(0,c::get,"2026-11-28",1);t.start();t.result(LookupTiming.Result.INVALID_INPUT);assertFalse(t.finish().error());}
+}

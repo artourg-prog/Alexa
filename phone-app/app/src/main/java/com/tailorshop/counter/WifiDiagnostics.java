@@ -28,7 +28,8 @@ public final class WifiDiagnostics extends JobService {
     }
     static JSONObject snapshot(Context c)throws Exception{
         JSONArray events=com.tailoring24.diagnostics.OperationTrace.supportEvents();
-        while(events.length()>299)events.remove(0);
+        while(events.length()>298)events.remove(0);
+        events.put(LookupDiagnostics.summary(c));
         JSONObject metrics=new JSONObject();boolean incomplete=false;
         for(String name:new String[]{"finish-queue.json","pickup-queue.json"}){
             File f=new File(c.getFilesDir(),name);String key=name.startsWith("finish")?"finish_queue":"pickup_queue";

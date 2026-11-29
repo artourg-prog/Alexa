@@ -239,15 +239,15 @@ class TouchActivity : Activity() {
                         }
                     } else replyWithWorkers(id)
                 }
-                "find", "report" -> { val asked = ListReads.monotonic(); queries.execute {
-                    try { lookup(id, action, body.optString("number"), asked) }
+                "find", "report" -> { val asked = ListReads.monotonic(); queueQuery(asked, if (action == "find") 1 else 3) { timing ->
+                    try { lookup(id, action, body.optString("number"), asked, timing) }
                     catch (_: Exception) {
                         if (action == "find") logMiss(body.optString("number").trim(), FindLog.NO_ANSWER)
                         reply(id, error("Orders unavailable. Check the connection and try again."))
                     }
                 } }
-                "reopen" -> { val asked = ListReads.monotonic(); queries.execute {
-                    try { reopen(id, body.optString("last4"), body.optString("receipt"), body.optString("txn"), body.optString("total"), body.optString("shown"), asked) }
+                "reopen" -> { val asked = ListReads.monotonic(); queueQuery(asked, 2) { timing ->
+                    try { reopen(id, body.optString("last4"), body.optString("receipt"), body.optString("txn"), body.optString("total"), body.optString("shown"), asked, timing) }
                     catch (_: Exception) { reply(id, error("Orders unavailable. Check the connection and try again.")) }
                 } }
                 "save", "pickup" -> saves.execute {
@@ -294,20 +294,42 @@ class TouchActivity : Activity() {
 
     // Every tab (ready list, Order Index, Sync Status) in one read; see ListReads. A failed read keeps the
     // last good copy and marks everything offline with that copy's age, so the screen never presents it as current.
-    private fun refreshLists(asked: Long = ListReads.monotonic()) {
+    private fun queueQuery(asked: Long, kind: Int, task: (LookupTiming) -> Unit) {
+        val timing = LookupTiming(asked, { ListReads.monotonic() }, LookupDiagnostics.day(), kind)
+        runCatching { LookupDiagnostics.queued(this, timing) }
+        val watchdog = Runnable { if (timing.watchdog()) runCatching { LookupDiagnostics.stalled(this, timing) } }
+        main.postDelayed(watchdog, LookupTiming.STALL_MS)
+        queries.execute {
+            timing.start()
+            try { task(timing) }
+            finally { main.removeCallbacks(watchdog); runCatching { LookupDiagnostics.finished(this, timing) } }
+        }
+    }
+
+    private fun refreshLists(asked: Long = ListReads.monotonic(), timing: LookupTiming? = null) {
         val ticket = views.begin() // reads overlap: a late, older answer never replaces a newer one
-        views.apply(pickups.snapshot(view), ticket) // first the record, then the tabs (contract 6911991764); a failure is kept as unknown
-        lists.refresh(asked)
+        val recordStart = ListReads.monotonic()
+        var recordFailed = true
+        try {
+            val snapshot = pickups.snapshot(view)
+            recordFailed = snapshot !is OrderView.Read.Answer
+            views.apply(snapshot, ticket) // first the record, then the tabs; business freshness rules unchanged
+        } finally { timing?.record(recordStart, recordFailed) }
+        val sheetsStart = ListReads.monotonic()
+        var sheetsFailed = true
+        try { lists.refresh(asked); sheetsFailed = lists.offline || lists.denied }
+        finally { timing?.sheets(sheetsStart, sheetsFailed) }
     }
 
-    private fun lookup(id: String, action: String, value: String, asked: Long) = SofiaTrace.work("sofia_lookup_request") {
+    private fun lookup(id: String, action: String, value: String, asked: Long, timing: LookupTiming) = SofiaTrace.work("sofia_lookup_request") {
         com.tailoring24.diagnostics.OperationTrace.mark("sofia_lookup_queue", "", "measured", (ListReads.monotonic()-asked).coerceAtLeast(0))
-        lookupObserved(id, action, value, asked)
+        lookupObserved(id, action, value, asked, timing)
     }
 
-    private fun lookupObserved(id: String, action: String, value: String, asked: Long) {
+    private fun lookupObserved(id: String, action: String, value: String, asked: Long, timing: LookupTiming) {
         val number = Lookup.plainReceipt(value)
         if (!number.matches(Regex("[0-9]{3,9}"))) {
+            timing.result(LookupTiming.Result.INVALID_INPUT)
             reply(id, error(if (action == "find") "Enter a receipt number or the last four phone digits." else "Enter a receipt number."))
             return
         }
@@ -315,13 +337,14 @@ class TouchActivity : Activity() {
         // Entering its number must not wait for the unrelated ready/index/pickup reads.
         if (action == "report") {
             com.tailoring24.diagnostics.OperationTrace.mark("sofia_report_entry", "", "ready_for_worker", 0)
+            timing.result(LookupTiming.Result.ANSWERED)
             reply(id, answer(action, number, listOf(Card(number, "", "")), true, emptyList()))
             return
         }
         // Find always reads fresh: no stale-ready shortcut.
-        runCatching { refreshLists(asked) }
-        if (action == "find" && noAccess()) { logMiss(number, FindLog.NO_ACCESS); reply(id, error("This device has no access to the orders list, so nothing was searched.")); return }
-        if (action == "find" && loadedAt == 0L) { logMiss(number, FindLog.NO_ANSWER); reply(id, error("Orders not loaded. Connect to the internet and try again.")); return }
+        runCatching { refreshLists(asked, timing) }
+        if (action == "find" && noAccess()) { timing.result(LookupTiming.Result.ACCESS_DENIED); logMiss(number, FindLog.NO_ACCESS); reply(id, error("This device has no access to the orders list, so nothing was searched.")); return }
+        if (action == "find" && loadedAt == 0L) { timing.result(LookupTiming.Result.UNAVAILABLE); logMiss(number, FindLog.NO_ANSWER); reply(id, error("Orders not loaded. Connect to the internet and try again.")); return }
         // An order already tapped Picked up stays visible with its pickup state (0.53 hid it, so a listed order could
         // answer "No matching receipt" while its tap was waiting or settled; owner report 11-01, last four 5502).
         val query = if (action == "find") Lookup.pickupQuery(number) else Query.Receipt(number)
@@ -330,6 +353,7 @@ class TouchActivity : Activity() {
         // A miss is only an answer when the list is fresh: if the read failed, say so instead of a false
         // "no matching receipt" from an old copy (the 0.41 rule).
         if (action == "find" && results.isEmpty() && offline) {
+            timing.result(LookupTiming.Result.UNAVAILABLE)
             logMiss(number, FindLog.NO_ANSWER)
             reply(id, error("Couldn't refresh the orders list, so no answer yet. Check Wi-Fi and try again.")); return
         }
@@ -343,14 +367,15 @@ class TouchActivity : Activity() {
             indexed.filter { entry -> results.none { Lookup.digits(it.receipt) == Lookup.digits(entry.receipt) } }
         } else emptyList()
         if (action == "find" && query is Query.Last4) logFind(number, results, extra)
+        timing.result(if (offline || timing.degraded()) LookupTiming.Result.DEGRADED else LookupTiming.Result.ANSWERED)
         reply(id, answer(action, number, cards, results.isEmpty(), extra))
     }
 
     /** A tap on a Find row. It only reads, and it reads everything again first, so the row is never the authority: nothing
      *  is logged, marked or sent here. Picked up stays the card's own button, with its own re-read before anything is kept. */
-    private fun reopen(id: String, last4: String, receipt: String, txn: String, total: String, shown: String, asked: Long) {
-        if (!last4.matches(Regex("[0-9]{4}")) || !receipt.matches(Regex("[0-9]+"))) { reply(id, error("This row can't be opened. Search again.")); return }
-        runCatching { refreshLists(asked) }; runCatching { settleFinds() }
+    private fun reopen(id: String, last4: String, receipt: String, txn: String, total: String, shown: String, asked: Long, timing: LookupTiming) {
+        if (!last4.matches(Regex("[0-9]{4}")) || !receipt.matches(Regex("[0-9]+"))) { timing.result(LookupTiming.Result.INVALID_INPUT); reply(id, error("This row can't be opened. Search again.")); return }
+        runCatching { refreshLists(asked, timing) }; runCatching { settleFinds() }
         val same = Lookup.find(Query.Last4(last4), orders).filter { Lookup.digits(it.receipt) == receipt }
         val cards = same.filter { txn.isEmpty() || it.txn == txn }
         val changed = cards.isEmpty() && same.isNotEmpty() // the number now belongs to another order: its index row says nothing about this one
@@ -358,6 +383,7 @@ class TouchActivity : Activity() {
         val json = answer("find", last4, cards, false, extra, checked = true)
         if (cards.isEmpty() && extra.isEmpty()) json.put("receipts", JSONArray().put(cardJson(Card(shown.takeIf { Lookup.digits(it) == receipt } ?: receipt, "", "", total = total)).put("ready", false).put("state", "UNKNOWN")
             .put("stateText", if (offline || !indexFresh) "Couldn't refresh, so the current status is unknown" else if (changed) "This order changed — search again" else "Not on the lists any more — check the tablet")))
+        timing.result(if (offline || !indexFresh || timing.degraded()) LookupTiming.Result.DEGRADED else LookupTiming.Result.ANSWERED)
         reply(id, json)
     }
 
