@@ -201,7 +201,7 @@ class TouchActivity : Activity() {
     }
 
     override fun onDestroy() {
-        destroyed = true; main.removeCallbacksAndMessages(null)
+        destroyed = true; visibleReplies.close(); main.removeCallbacksAndMessages(null)
         web.removeJavascriptInterface("Sofia"); web.destroy(); tts?.shutdown()
         readLanes.shutdown(); writes.shutdown(); saves.shutdown(); updating.shutdown(); super.onDestroy()
     }
@@ -213,13 +213,21 @@ class TouchActivity : Activity() {
         }
     }
 
+    private val visibleReplies = VisibleReplyTracker({ ListReads.monotonic() }) { ref, outcome, total, afterReply ->
+        runCatching { VisibleReplyDiagnostics.record(this, ref, outcome, total, afterReply) }
+    }
+
     private fun reply(id: String, result: JSONObject) {
+        visibleReplies.prepared(id)
         main.post {
             if (!destroyed) web.evaluateJavascript("window.counterReply(${JSONObject.quote(id)},${JSONObject.quote(result.toString())})", null)
         }
     }
 
     inner class Bridge {
+        @JavascriptInterface fun displayed(id: String) {
+            main.post { if (!destroyed && resumed) visibleReplies.displayed(id) }
+        }
         @JavascriptInterface fun request(id: String, action: String, json: String) {
             // Every request is answered (0.56 dropped an oversized one silently, leaving the page waiting forever).
             if (id.length > 80) return
@@ -239,14 +247,14 @@ class TouchActivity : Activity() {
                         }
                     } else replyWithWorkers(id)
                 }
-                "find", "report" -> { val asked = ListReads.monotonic(); queueQuery(asked, if (action == "find") 1 else 3) { timing ->
+                "find", "report" -> { val asked = ListReads.monotonic(); queueQuery(id, asked, if (action == "find") 1 else 3) { timing ->
                     try { lookup(id, action, body.optString("number"), asked, timing) }
                     catch (_: Exception) {
                         if (action == "find") logMiss(body.optString("number").trim(), FindLog.NO_ANSWER)
                         reply(id, error("Orders unavailable. Check the connection and try again."))
                     }
                 } }
-                "reopen" -> { val asked = ListReads.monotonic(); queueQuery(asked, 2) { timing ->
+                "reopen" -> { val asked = ListReads.monotonic(); queueQuery(id, asked, 2) { timing ->
                     try { reopen(id, body.optString("last4"), body.optString("receipt"), body.optString("txn"), body.optString("total"), body.optString("shown"), asked, timing) }
                     catch (_: Exception) { reply(id, error("Orders unavailable. Check the connection and try again.")) }
                 } }
@@ -294,7 +302,9 @@ class TouchActivity : Activity() {
 
     // Every tab (ready list, Order Index, Sync Status) in one read; see ListReads. A failed read keeps the
     // last good copy and marks everything offline with that copy's age, so the screen never presents it as current.
-    private fun queueQuery(asked: Long, kind: Int, task: (LookupTiming) -> Unit) {
+    private fun queueQuery(id: String, asked: Long, kind: Int, task: (LookupTiming) -> Unit) {
+        visibleReplies.asked(id, asked)
+        main.postDelayed({ visibleReplies.expire() }, VisibleReplyTracker.LIMIT_MS)
         val timing = LookupTiming(asked, { ListReads.monotonic() }, LookupDiagnostics.day(), kind)
         runCatching { LookupDiagnostics.queued(this, timing) }
         val watchdog = Runnable { if (timing.watchdog()) runCatching { LookupDiagnostics.stalled(this, timing) } }

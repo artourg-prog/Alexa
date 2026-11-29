@@ -49,6 +49,15 @@
     const request = pending.get(id); if (!request) return; pending.delete(id);
     try { const result = JSON.parse(json); result.ok ? request.resolve(result) : request.reject(new Error(result.error || 'Please try again.')); }
     catch (error) { request.reject(error); }
+    // Promise continuations update the receipt/error DOM before the next two frames.
+    // A timed-out, superseded, hidden or still-busy screen is never claimed as displayed.
+    if (['find', 'report', 'reopen'].includes(request.action)) {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (request.revision === revision && document.visibilityState === 'visible' && state.step !== 'busy' && root.isConnected) {
+          try { window.Sofia?.displayed?.(id); } catch (_) {}
+        }
+      }));
+    }
   };
   // Every request ends: an answer, an error, or a timeout (owner 11-02 freeze: a request that never answered left the
   // page waiting with no way out). A late answer after the timeout is ignored; nothing is re-sent from here.
@@ -59,7 +68,7 @@
     return new Promise((resolve, reject) => {
       const id = String(++serial);
       const timer = setTimeout(() => { if (pending.delete(id)) reject(new Error(LATE[action] || 'Sofia did not answer. Please try again.')); }, WAIT_MS[action] || 20000);
-      pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
+      pending.set(id, { action, revision, resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
       if (!window.Sofia) { pending.delete(id); clearTimeout(timer); reject(new Error('Sofia connection unavailable.')); return; }
       try { window.Sofia.request(id, action, JSON.stringify(data)); } catch (error) { pending.delete(id); clearTimeout(timer); reject(error); }
     });
