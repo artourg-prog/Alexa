@@ -30,7 +30,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Trusted, bundled touch UI. Existing durable queues and API credentials stay in private app storage. */
 class TouchActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
-    private val reads = Executors.newSingleThreadExecutor()
+    private val readLanes = ReadLanes()
+    private val reads = readLanes.background
+    private val queries = readLanes.lookup
     private val writes = Executors.newSingleThreadExecutor()   // queue sync (network)
     private val saves = Executors.newSingleThreadExecutor()    // a person's Save / Picked up: never waits behind a sync pass
     private val updating = Executors.newSingleThreadExecutor()
@@ -201,7 +203,7 @@ class TouchActivity : Activity() {
     override fun onDestroy() {
         destroyed = true; main.removeCallbacksAndMessages(null)
         web.removeJavascriptInterface("Sofia"); web.destroy(); tts?.shutdown()
-        reads.shutdown(); writes.shutdown(); saves.shutdown(); updating.shutdown(); super.onDestroy()
+        readLanes.shutdown(); writes.shutdown(); saves.shutdown(); updating.shutdown(); super.onDestroy()
     }
 
     /** System Back steps back inside the page (as the on-screen Back does); on the home screen it leaves as before. */
@@ -237,14 +239,14 @@ class TouchActivity : Activity() {
                         }
                     } else replyWithWorkers(id)
                 }
-                "find", "report" -> { val asked = ListReads.monotonic(); reads.execute {
+                "find", "report" -> { val asked = ListReads.monotonic(); queries.execute {
                     try { lookup(id, action, body.optString("number"), asked) }
                     catch (_: Exception) {
                         if (action == "find") logMiss(body.optString("number").trim(), FindLog.NO_ANSWER)
                         reply(id, error("Orders unavailable. Check the connection and try again."))
                     }
                 } }
-                "reopen" -> { val asked = ListReads.monotonic(); reads.execute {
+                "reopen" -> { val asked = ListReads.monotonic(); queries.execute {
                     try { reopen(id, body.optString("last4"), body.optString("receipt"), body.optString("txn"), body.optString("total"), body.optString("shown"), asked) }
                     catch (_: Exception) { reply(id, error("Orders unavailable. Check the connection and try again.")) }
                 } }
@@ -309,7 +311,14 @@ class TouchActivity : Activity() {
             reply(id, error(if (action == "find") "Enter a receipt number or the last four phone digits." else "Enter a receipt number."))
             return
         }
-        // Always read now (owner 11-08): a number already in the copy used to be answered from a copy up to a minute old.
+        // Work recording is validated by the Reader's exact findReceipt when Save is requested.
+        // Entering its number must not wait for the unrelated ready/index/pickup reads.
+        if (action == "report") {
+            com.tailoring24.diagnostics.OperationTrace.mark("sofia_report_entry", "", "ready_for_worker", 0)
+            reply(id, answer(action, number, listOf(Card(number, "", "")), true, emptyList()))
+            return
+        }
+        // Find always reads fresh: no stale-ready shortcut.
         runCatching { refreshLists(asked) }
         if (action == "find" && noAccess()) { logMiss(number, FindLog.NO_ACCESS); reply(id, error("This device has no access to the orders list, so nothing was searched.")); return }
         if (action == "find" && loadedAt == 0L) { logMiss(number, FindLog.NO_ANSWER); reply(id, error("Orders not loaded. Connect to the internet and try again.")); return }
