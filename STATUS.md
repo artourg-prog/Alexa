@@ -1,0 +1,51 @@
+# Sofia Android (historical repository name Alexa) — status
+
+Reconciled 2026-12-08 (America/Los_Angeles). Owner requested GitHub as the shared source of truth.
+
+## What runs and where
+
+Android voice/touch order lookup and tailor work entry. This is the Sofia Android application, not the telephone receptionist service.
+
+## Published versus installed
+
+Published December 5: tablet 1.02 / code 102 (SM-T820), phone 1.02 / code 102 (shared phone channel). Installation is not confirmed. Owner previously reported a working older Z5; do not silently change a device or delete its data.
+
+## Source map
+
+production/tablet and production/phone. No runtime credentials or private diagnostics are included. The private-channel.json folder configuration must also be restored locally; it is deliberately excluded from this public source snapshot. Large downloadable speech-model assets are listed by hash in EXTERNAL-ASSETS.json and must be restored locally from the approved asset set; do not claim this snapshot contains all model weights.
+
+## Changelog since the old main snapshot
+
+- December 5 / 102: immediate varied polite English work-save intention, without worker names; English voice choice separate from Russian and male-English DUE warning. No delayed automatic Recorded speech after confirmation/return and no spoken technical errors. Visual success/error and stale/miss safeguards retained. Durable background schedule armed before reply/SMS-choice failure, using existing identity and event IDs.
+- December 5 / 100: explicit Unpaid/Not Paid cannot match Paid; persistent visual and spoken warning, red receipt number and whole touch/native board payment state. Paid/Account/Unknown remain distinct; partial or unknown balance is never invented. Existing mute/voice respected.
+- November 28 / 97-99: bounded query/work-entry latency instrumentation, numeric privacy-safe support metrics, diagnostics schema compatibility and tablet versus phone channels. Timings do not measure visual rendering or prove ANR cause.
+- Earlier phone/search work: fresh canonical phone lookup, complete receipt coverage and foreground/touch conversation controls retained. Do not merge different orders using one phone or change working Z5 settings as part of tablet work.
+
+## Recorded validation
+
+102: 271 unit tests per channel, 69 actual HTML/JS synthetic checks and 16 holiday/variety checks passed. Four inherited lint errors remain, with no new errors. Both signed APKs/all 78 parts verified against published manifests. 100 includes 270 unit tests and 23 browser checks. No current physical UI/audio acceptance claimed. Credential-pattern review found embedded font data and dynamically generated test keys, not literal production private keys.
+
+## Known problems and limits
+
+- Latest tablet/phone installation, physical voices and Android background execution are unverified.
+- Keep existing four lint errors explicit; do not suppress them to report a green build.
+- Do not copy service-account JSON, API keys or local private-channel credentials to this public repository. Existing public repository visibility is not changed by this reconciliation.
+- Bundled speech-model weights are external; inspect EXTERNAL-ASSETS.json before rebuilding.
+
+## Required regression cases
+
+Unpaid substring versus Paid; account/unknown/partial due; alert remains with pickup index; red number and board redraw cache; mute and language voice separation; no delayed Recorded; intention before queued save; reply failure still schedules durable work; day/worker identity; offline retry; lookup freshness safety; protect working phone data.
+
+## Next
+
+Verify installed versions and real device speech/background outcomes. Coordinate server data contract changes with Daily Report and Pickups; do not redeploy services from Android source archival work.
+
+## Builder entry rules
+
+Read this file before changing code. Use the production source map below, not an older root application or a convenient historical branch. Existing branches and root history are retained; their presence is not evidence of current deployment.
+
+For every future change, commit its code and the corresponding STATUS.md update together. Record the behavior changed, reason, tests actually run, skipped/failing checks, artifact version, publication and installation separately. Use English. A test on a computer does not prove installation, paper output, SMS delivery or customer acceptance. Do not weaken old regression assertions to pass a new change.
+
+Keep credentials, signing keys, customer records, database exports, private diagnostics and production configuration outside Git. Never use live customer actions as tests. Publication/installation and changes to external services require the owner's applicable authorization. This source reconciliation does not deploy or install anything. Do not run paid workflows or automatically publish because this commit exists.
+
+Before pushing, fetch and check the current branch head. Preserve other builders' work; never force-push over concurrent changes. See SOURCE-MANIFEST.json for the archived source bytes. Build in the mapped application directory with its own Gradle wrapper; configure the Android SDK/signing/runtime secrets locally. Device channels, packages, numbering and drivers are separate.

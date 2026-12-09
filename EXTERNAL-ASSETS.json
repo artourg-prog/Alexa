@@ -1,0 +1,290 @@
+[
+  {
+    "path": "production/tablet/.gradle/9.8.0/executionHistory/executionHistory.bin",
+    "size": 1014472,
+    "sha256": "1f222077c00503ab28ec74e656fd976e4c2c29892029e939565d7d74f304c963",
+    "included": false
+  },
+  {
+    "path": "production/tablet/.gradle/9.8.0/fileChanges/last-build.bin",
+    "size": 1,
+    "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+    "included": false
+  },
+  {
+    "path": "production/tablet/.gradle/9.8.0/fileHashes/fileHashes.bin",
+    "size": 89365,
+    "sha256": "3651b5554d5a04fabe30a47d5d21c782718890687de2d63c89cbd93538cfd2b7",
+    "included": false
+  },
+  {
+    "path": "production/tablet/.gradle/9.8.0/fileHashes/resourceHashesCache.bin",
+    "size": 30431,
+    "sha256": "54dd1efaea6c5c96a14daa838cebfb18cb3ff3a78097f79bb9b4b30900180229",
+    "included": false
+  },
+  {
+    "path": "production/tablet/.gradle/buildOutputCleanup/outputFiles.bin",
+    "size": 24311,
+    "sha256": "1b14d32b7b51cb4e54694b99c6dc610baaed29425ae019ce74dceefacc2e6dd3",
+    "included": false
+  },
+  {
+    "path": "production/tablet/app/.cxx/Release/1i693w5g/arm64-v8a/CMakeFiles/3.22.1-g37088a8/CMakeDetermineCompilerABI_C.bin",
+    "size": 8144,
+    "sha256": "1aba5cd265c4df517ae435b461eb563e81f9a0d101a254914bd06a371d942c48",
+    "included": false
+  },
+  {
+    "path": "production/tablet/app/.cxx/Release/1i693w5g/arm64-v8a/CMakeFiles/3.22.1-g37088a8/CMakeDetermineCompilerABI_CXX.bin",
+    "size": 8288,
+    "sha256": "2b35a3ba0ea2ae4f5bf67df721b1eeb55a1a85ec0d199a5e37f6dea0c0a033d5",
+    "included": false
+  },
+  {
+    "path": "production/tablet/app/.cxx/Release/1i693w5g/arm64-v8a/compile_commands.json.bin",
+    "size": 10743,
+    "sha256": "4f9c2292c7d2f83e65038edf3e42214c102cd8630494a3a972aabe2312d53b1b",
+    "included": false
+  },
+  {
+    "path": "production/tablet/app/.cxx/Release/1i693w5g/arm64-v8a/configure_fingerprint.bin",
+    "size": 3249,
+    "sha256": "2b0bd6608eee9f50ef22a9767506635cf79998d0e1d2b88ad84d9ac8d5cdf8e3",
+    "included": false
+  },
+  {
+    "path": "production/tablet/app/src/main/assets/voice-models/en.zip",
+    "size": 41205931,
+    "sha256": "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498",
+    "included": false
+  },
+  {
+    "path": "production/tablet/app/src/main/assets/voice-models/ru.zip",
+    "size": 46236750,
+    "sha256": "961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4",
+    "included": false
+  },
+  {
+    "path": "production/tablet/app/src/main/assets/voice-models/whisper-base-q5_1.bin",
+    "size": 59707625,
+    "sha256": "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+    "included": false
+  },
+  {
+    "path": "production/tablet/native/third_party/whisper.cpp/models/for-tests-ggml-base.bin",
+    "size": 575451,
+    "sha256": "ddf6ff3e5f9e0da794fee41652559af1efaa6118f3cc699f250991c515b6af2a",
+    "included": false
+  },
+  {
+    "path": "production/tablet/native/third_party/whisper.cpp/models/for-tests-ggml-base.en.bin",
+    "size": 586836,
+    "sha256": "1bc042ca584ff1895897e95bffb34ccf357be46c1fca97cf7fbe32f2060aa9e8",
+    "included": false
+  },
+  {
+    "path": "production/tablet/native/third_party/whisper.cpp/models/for-tests-ggml-large.bin",
+    "size": 575451,
+    "sha256": "bf987facca89f2d75a843d5467d91668fba5c23debf66a0644df53f0accf0cfb",
+    "included": false
+  },
+  {
+    "path": "production/tablet/native/third_party/whisper.cpp/models/for-tests-ggml-medium.bin",
+    "size": 575451,
+    "sha256": "f676437ddef445443e95fc77d88d59013e9f6dc05d25ebcbabd89abeefc5565b",
+    "included": false
+  },
+  {
+    "path": "production/tablet/native/third_party/whisper.cpp/models/for-tests-ggml-medium.en.bin",
+    "size": 586836,
+    "sha256": "52c051196f9b2737679722239bc7f649f4a3b0a84d418be0adfd7aed72480827",
+    "included": false
+  },
+  {
+    "path": "production/tablet/native/third_party/whisper.cpp/models/for-tests-ggml-parakeet-tdt-bad-nfft0.bin",
+    "size": 14299,
+    "sha256": "a96349ac7e5f6b59132eacf30f3ba1506142f5ca6aa806da2b1042018ee3262e",
+    "included": false
+  },
+  {
+    "path": "production/tablet/native/third_party/whisper.cpp/models/for-tests-ggml-parakeet-tdt.bin",
+    "size": 16603,
+    "sha256": "c25f3b2d2bda19161413789a03dc929d712e4a1b466fef1fb173daac4812944e",
+    "included": false
+  },
+  {
+    "path": "production/tablet/native/third_party/whisper.cpp/models/for-tests-ggml-small.bin",
+    "size": 575451,
+    "sha256": "e3cd79f6d818b13aea6427e0c56ca97d6d82274585efb8bd25187a37b944024b",
+    "included": false
+  },
+  {
+    "path": "production/tablet/native/third_party/whisper.cpp/models/for-tests-ggml-small.en.bin",
+    "size": 586836,
+    "sha256": "5618c8b3cf34b1fa4493789eb92c9ff68796fb789a58180a8c4b3fb5b28789e2",
+    "included": false
+  },
+  {
+    "path": "production/tablet/native/third_party/whisper.cpp/models/for-tests-ggml-tiny.bin",
+    "size": 575451,
+    "sha256": "c486fb9f14a28b1c1dc252741a431646cc573450c900b9d9c406e10294aa01e6",
+    "included": false
+  },
+  {
+    "path": "production/tablet/native/third_party/whisper.cpp/models/for-tests-ggml-tiny.en.bin",
+    "size": 586836,
+    "sha256": "dd6b7796204a1cdf7164666423034e6e1a7a3e9f5c22327b4b7974c4584bd82d",
+    "included": false
+  },
+  {
+    "path": "production/tablet/native/third_party/whisper.cpp/models/for-tests-silero-v6.2.0-ggml.bin",
+    "size": 885098,
+    "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
+    "included": false
+  },
+  {
+    "path": "production/phone/.gradle/9.8.0/executionHistory/executionHistory.bin",
+    "size": 1012079,
+    "sha256": "c7a44da88e2043ad89e9e241cce00772f72ce93fb0bba6c61623a939e6132250",
+    "included": false
+  },
+  {
+    "path": "production/phone/.gradle/9.8.0/fileChanges/last-build.bin",
+    "size": 1,
+    "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+    "included": false
+  },
+  {
+    "path": "production/phone/.gradle/9.8.0/fileHashes/fileHashes.bin",
+    "size": 89365,
+    "sha256": "232269f2ea78b98ffa190b234206e5ea6fd8cbc1edf3141a7f6956cad741d804",
+    "included": false
+  },
+  {
+    "path": "production/phone/.gradle/9.8.0/fileHashes/resourceHashesCache.bin",
+    "size": 30431,
+    "sha256": "54dd1efaea6c5c96a14daa838cebfb18cb3ff3a78097f79bb9b4b30900180229",
+    "included": false
+  },
+  {
+    "path": "production/phone/.gradle/buildOutputCleanup/outputFiles.bin",
+    "size": 24311,
+    "sha256": "8817476597c120a7e9c208223cea698ac240504a2dca014ef59bf1a8cfdb7f9c",
+    "included": false
+  },
+  {
+    "path": "production/phone/app/.cxx/Release/1i693w5g/arm64-v8a/CMakeFiles/3.22.1-g37088a8/CMakeDetermineCompilerABI_C.bin",
+    "size": 8136,
+    "sha256": "e44e51ee760deb55977dd37e9b8ed99c269441871e6150f7530940e1dc105675",
+    "included": false
+  },
+  {
+    "path": "production/phone/app/.cxx/Release/1i693w5g/arm64-v8a/CMakeFiles/3.22.1-g37088a8/CMakeDetermineCompilerABI_CXX.bin",
+    "size": 8288,
+    "sha256": "cb361bf4afff7e50801f32dd37515c1267c98f68e293dce69f06bb2141f0ceb2",
+    "included": false
+  },
+  {
+    "path": "production/phone/app/.cxx/Release/1i693w5g/arm64-v8a/compile_commands.json.bin",
+    "size": 10704,
+    "sha256": "7a7c2c99cfd6220ff8aa9a4c4dc04ececc5d657b49869a7a3d8aaead53d5e909",
+    "included": false
+  },
+  {
+    "path": "production/phone/app/.cxx/Release/1i693w5g/arm64-v8a/configure_fingerprint.bin",
+    "size": 3231,
+    "sha256": "743d6d6f9eb1a5820e58133d168a40e8803dafee38ae37c80950a2cea44e0c0e",
+    "included": false
+  },
+  {
+    "path": "production/phone/app/src/main/assets/voice-models/en.zip",
+    "size": 41205931,
+    "sha256": "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498",
+    "included": false
+  },
+  {
+    "path": "production/phone/app/src/main/assets/voice-models/ru.zip",
+    "size": 46236750,
+    "sha256": "961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4",
+    "included": false
+  },
+  {
+    "path": "production/phone/app/src/main/assets/voice-models/whisper-base-q5_1.bin",
+    "size": 59707625,
+    "sha256": "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+    "included": false
+  },
+  {
+    "path": "production/phone/native/third_party/whisper.cpp/models/for-tests-ggml-base.bin",
+    "size": 575451,
+    "sha256": "ddf6ff3e5f9e0da794fee41652559af1efaa6118f3cc699f250991c515b6af2a",
+    "included": false
+  },
+  {
+    "path": "production/phone/native/third_party/whisper.cpp/models/for-tests-ggml-base.en.bin",
+    "size": 586836,
+    "sha256": "1bc042ca584ff1895897e95bffb34ccf357be46c1fca97cf7fbe32f2060aa9e8",
+    "included": false
+  },
+  {
+    "path": "production/phone/native/third_party/whisper.cpp/models/for-tests-ggml-large.bin",
+    "size": 575451,
+    "sha256": "bf987facca89f2d75a843d5467d91668fba5c23debf66a0644df53f0accf0cfb",
+    "included": false
+  },
+  {
+    "path": "production/phone/native/third_party/whisper.cpp/models/for-tests-ggml-medium.bin",
+    "size": 575451,
+    "sha256": "f676437ddef445443e95fc77d88d59013e9f6dc05d25ebcbabd89abeefc5565b",
+    "included": false
+  },
+  {
+    "path": "production/phone/native/third_party/whisper.cpp/models/for-tests-ggml-medium.en.bin",
+    "size": 586836,
+    "sha256": "52c051196f9b2737679722239bc7f649f4a3b0a84d418be0adfd7aed72480827",
+    "included": false
+  },
+  {
+    "path": "production/phone/native/third_party/whisper.cpp/models/for-tests-ggml-parakeet-tdt-bad-nfft0.bin",
+    "size": 14299,
+    "sha256": "a96349ac7e5f6b59132eacf30f3ba1506142f5ca6aa806da2b1042018ee3262e",
+    "included": false
+  },
+  {
+    "path": "production/phone/native/third_party/whisper.cpp/models/for-tests-ggml-parakeet-tdt.bin",
+    "size": 16603,
+    "sha256": "c25f3b2d2bda19161413789a03dc929d712e4a1b466fef1fb173daac4812944e",
+    "included": false
+  },
+  {
+    "path": "production/phone/native/third_party/whisper.cpp/models/for-tests-ggml-small.bin",
+    "size": 575451,
+    "sha256": "e3cd79f6d818b13aea6427e0c56ca97d6d82274585efb8bd25187a37b944024b",
+    "included": false
+  },
+  {
+    "path": "production/phone/native/third_party/whisper.cpp/models/for-tests-ggml-small.en.bin",
+    "size": 586836,
+    "sha256": "5618c8b3cf34b1fa4493789eb92c9ff68796fb789a58180a8c4b3fb5b28789e2",
+    "included": false
+  },
+  {
+    "path": "production/phone/native/third_party/whisper.cpp/models/for-tests-ggml-tiny.bin",
+    "size": 575451,
+    "sha256": "c486fb9f14a28b1c1dc252741a431646cc573450c900b9d9c406e10294aa01e6",
+    "included": false
+  },
+  {
+    "path": "production/phone/native/third_party/whisper.cpp/models/for-tests-ggml-tiny.en.bin",
+    "size": 586836,
+    "sha256": "dd6b7796204a1cdf7164666423034e6e1a7a3e9f5c22327b4b7974c4584bd82d",
+    "included": false
+  },
+  {
+    "path": "production/phone/native/third_party/whisper.cpp/models/for-tests-silero-v6.2.0-ggml.bin",
+    "size": 885098,
+    "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
+    "included": false
+  }
+]
