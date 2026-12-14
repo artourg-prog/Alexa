@@ -1,5 +1,18 @@
 # Sofia Android (historical repository name Alexa) — status
 
+## December 14 — corrective patch for the synchronization priority candidate (review findings 1-3)
+
+Branch `sofia-mac/tablet-sync-coalesce` from exact `1eedd50`, tablet source only. Not merged, released, installed or version-bumped; versionCode stays 103. Phone source, Z5 and the separate payment candidate are untouched.
+
+- Newly SAVED work keeps its immediate priority turn: ordinary work yields to it at the next request boundary.
+- The Save screen's repeated 2-second confirmation poll is now coalesced: an entry is latched again only if it has had no priority turn for 10 s. So ordinary finish work and pickups keep making bounded progress while a screen waits. Before this patch they made about one request per 5 s tick; in the synthetic sustained-polling regression, all 40 ordinary requests now finish in 3 passes, while the waiting entry still gets a turn about every 11 s.
+- Foreground and QueueJob passes go through one gated drain. It releases the shared gate first and checks for latched work second, and every caller latches before it tries the gate. So a request that arrives after a pass's last priority point is taken by that holder or by its own caller, not left for the next timer. The drain is capped at 4 passes per caller.
+- QueueJob reschedules at 0 ms only when it ran a pass itself and work is still latched. When a foreground pass held the gate, it uses the normal delay, so it no longer spins.
+- At most one not-yet-started foreground sync task is queued.
+- Durable item ids, per-item persistence, the SMS identity and the pickup uncertain-send guards are unchanged.
+
+Validation: all 285 JVM tests pass (277 existing + 8 new in WorkPriorityCoalesceTest, covering sustained polling, saved work preempting, poll coalescing, a busy foreground/background gate, arrival at the end of a pass, the bounded drain and gate release on failure). Assembly, the on-device run and on-device speed acceptance remain for Codex's review and build.
+
 ## December 13 — tablet synchronization priority candidate
 
 Owner requests faster Receipts/Sofia/phone QR/Daily Report synchronization before Pickups discussion. Samsung tablet is observed installed at102. Added a latched foreground-work queue shared by touch UI and background QueueJob: a request arriving during an older synchronization pass is retained and takes the next safe request turn instead of being dropped by the busy flag. Finish progress is persisted per item before yielding; pickups yield between requests without changing their IDs or uncertain-send guards. Save immediately prioritizes its durable event. Phone source and working Z5 are unchanged. Existing103 notification candidate remains preserved in the working tree, not claimed published by this change.

@@ -35,6 +35,7 @@ class TouchActivity : Activity() {
     private val saves = Executors.newSingleThreadExecutor()    // a person's Save / Picked up: never waits behind a sync pass
     private val updating = Executors.newSingleThreadExecutor()
     private val syncing = Queues.syncing
+    private val syncQueued = java.util.concurrent.atomic.AtomicBoolean(false)
     private lateinit var web: WebView
     private lateinit var finishes: Finishes
     private lateinit var pickups: Pickups
@@ -416,7 +417,7 @@ class TouchActivity : Activity() {
             reply(id, error("Work saved locally, but the SMS choice could not be saved. Check pending work.")); return
         }
         reply(id, finishJson(finishes.get(item.scanId)!!))
-        synchronizeQueues(item.scanId)
+        synchronizeQueues(item.scanId, saved = true)
     }
 
     private fun finishJson(i: Finishes.Item) = JSONObject().put("ok", true).put("id", i.scanId)
@@ -507,14 +508,13 @@ class TouchActivity : Activity() {
         else -> ""
     }
 
-    private fun synchronizeQueues(onlyId: String? = null) {
-        if (onlyId != null) Queues.workPriority.request(onlyId)
+    /** [saved]: newly saved work takes the next turn; otherwise [onlyId] is a screen's repeated poll, coalesced. */
+    private fun synchronizeQueues(onlyId: String? = null, saved: Boolean = false) {
+        if (onlyId != null) { if (saved) Queues.workPriority.request(onlyId) else Queues.workPriority.poll(onlyId) }
         if (QueueJob.unfinished(finishes, pickups)) QueueJob.schedule(this, 5_000)
-        if (!syncing.compareAndSet(false, true)) return
-        writes.execute {
-            try { runCatching { Queues.syncPass(finishes, pickups).first.forEach(::logPhases) } }
-            finally { syncing.set(false) }
-        }
+        // The holder's drain takes what was just latched; and one not-yet-started task is enough (it drains it too).
+        if (syncing.get() || !syncQueued.compareAndSet(false, true)) return
+        writes.execute { syncQueued.set(false); runCatching { Queues.syncGated(finishes, pickups) { it.forEach(::logPhases) } } }
     }
 
     // Phase timings for a slow confirmation (owner 11-02, 26448), seconds after the entry: accepted / applied / confirmed.
