@@ -416,7 +416,7 @@ class TouchActivity : Activity() {
             reply(id, error("Work saved locally, but the SMS choice could not be saved. Check pending work.")); return
         }
         reply(id, finishJson(finishes.get(item.scanId)!!))
-        synchronizeQueues()
+        synchronizeQueues(item.scanId)
     }
 
     private fun finishJson(i: Finishes.Item) = JSONObject().put("ok", true).put("id", i.scanId)
@@ -508,10 +508,11 @@ class TouchActivity : Activity() {
     }
 
     private fun synchronizeQueues(onlyId: String? = null) {
+        if (onlyId != null) Queues.workPriority.request(onlyId)
         if (QueueJob.unfinished(finishes, pickups)) QueueJob.schedule(this, 5_000)
         if (!syncing.compareAndSet(false, true)) return
         writes.execute {
-            try { runCatching { finishes.sync(onlyId).forEach(::logPhases) }; if (onlyId == null) runCatching { pickups.sync() } }
+            try { runCatching { Queues.syncPass(finishes, pickups).first.forEach(::logPhases) } }
             finally { syncing.set(false) }
         }
     }

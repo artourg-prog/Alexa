@@ -254,7 +254,7 @@ class Finishes(
 
     /** Sends / asks about everything not final (or only [onlyId]: the entry a screen is waiting on, checked back-to-back
      *  without waiting behind older entries). Network: off the main thread. Returns the items that changed. */
-    fun sync(onlyId: String? = null): List<Item> {
+    fun sync(onlyId: String? = null, shouldYield: () -> Boolean = { false }): List<Item> {
         if (!configured()) return emptyList()
         val cfg = (ConnectionSetup.section(dir, "finish") ?: JSONObject(configFile.readText()))
         val url = cfg.getString("url"); val secret = cfg.getString("secret")
@@ -265,6 +265,7 @@ class Finishes(
                 .sortedByDescending { it.createdMs }
         }
         for (i in todo) {
+            if (shouldYield()) break
             val before = i.copy()
             try {
             if (i.scan == "" || i.scan == "UNKNOWN") {
@@ -277,6 +278,7 @@ class Finishes(
                 val r = post(url, JSONObject().put("secret", secret).put("mode", "scanStatus").put("scanId", i.scanId))
                 if (r.optBoolean("ok", true)) synchronized(this) { applyScan(i, r) }
             }
+            if (shouldYield()) continue
             // The SMS is requested once the scan row exists and isn't refused or held (coordinator 6489109587).
             val smsRequest=synchronized(this) {
                 if (i.durable && i.sendSms && i.sms !in SMS_FINAL && i.scan in setOf("ACCEPTED", "UNVERIFIED", "ADDED", "ALREADY")) {
@@ -295,6 +297,7 @@ class Finishes(
                     if (st.isNotEmpty()) synchronized(this) { i.sms = st }
                 }
             }
+            if (shouldYield()) continue
             if(reportPending(i)) {
                 if(!ReportConfirmation.validDay(i.workday)) {
                     synchronized(this) { i.reportState="UNCONFIRMED";i.reportReason="Waiting for the Reader's work date" }
@@ -317,7 +320,7 @@ class Finishes(
                 synchronized(this) {
                     if(reportPending(i)) { i.reportState="UNCONFIRMED";i.reportReason="Connection unavailable; Daily Report save not confirmed" }
                 }
-            }
+            } finally {
             if (i != before) {
                 changed += i.copy()
                 com.tailoring24.diagnostics.OperationTrace.detail("sofia_finish_progress", i.scanId, "observed",
@@ -325,6 +328,8 @@ class Finishes(
                     "report_pending", if (reportPending(i)) 1 else 0,
                     "sms_pending", if (i.sendSms && i.sms !in SMS_FINAL) 1 else 0,
                     "age_ms", (System.currentTimeMillis() - i.createdMs).coerceAtLeast(0))
+                synchronized(this) { save() } // Persist each item's progress before yielding or touching older work.
+            }
             }
         }
         synchronized(this) { save() }

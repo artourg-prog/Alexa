@@ -82,6 +82,21 @@ object Updater {
     private inline fun <T> step(name: String, block: () -> T): T =
         try { block() } catch (e: Failed) { throw e } catch (e: Throwable) { throw Failed(name, e) }
 
+    /** Read only the channel manifest; no APK download, install, or business action. */
+    fun peekUpdate(ctx: Context): com.tailoring24.updates.UpdateAvailability.Offer? {
+        val tablet = TabletBars.applies(android.os.Build.MODEL)
+        val folder = if (tablet) tabletFolderId(ctx) else folderId(ctx)
+        val keyFile = File(ctx.filesDir, if (tablet) "update-key.json" else "sheet-key.json")
+        val bearer = "Bearer ${GoogleAuth(keyFile, SCOPE).accessToken()}"
+        val id = findFile(bearer, folder, "latest.json") ?: return null
+        val manifest = JSONObject(String(download(bearer, id)))
+        if (!fits(manifest.optString("device"), android.os.Build.MODEL) || manifest.optString("package") != ctx.packageName)
+            throw IllegalStateException("Invalid update channel")
+        val code = manifest.getLong("versionCode")
+        require(code > 0)
+        return com.tailoring24.updates.UpdateAvailability.Offer(code, manifest.optString("versionName"))
+    }
+
     /** Network: call off the main thread. Returns a short plain-words result; throws [Failed] naming the step. */
     @Synchronized
     fun checkAndInstall(ctx: Context, onProgress:(String)->Unit = {}): String {

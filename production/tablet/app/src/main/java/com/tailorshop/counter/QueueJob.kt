@@ -18,9 +18,23 @@ object Queues {
     @Volatile private var p: Pickups? = null
     @Volatile private var l: FindLog? = null
     val syncing = java.util.concurrent.atomic.AtomicBoolean(false)
+    val workPriority = WorkPriority()
     @Synchronized fun finishes(ctx: Context): Finishes = f ?: Finishes(ctx.applicationContext.filesDir).also { f = it }
     @Synchronized fun pickups(ctx: Context): Pickups = p ?: Pickups(ctx.applicationContext.filesDir).also { p = it }
     @Synchronized fun findLog(ctx: Context): FindLog = l ?: FindLog(ctx.applicationContext.filesDir).also { l = it }
+
+    fun syncPass(finishes: Finishes, pickups: Pickups): Pair<List<Finishes.Item>, Pickups.Outcome> {
+        val progress = mutableListOf<Finishes.Item>()
+        var picked = Pickups.Outcome(emptyList(), emptyList(), emptyList(), false)
+        workPriority.run({ id, yield ->
+            runCatching { progress += finishes.sync(id, yield) }
+                .onFailure { com.tailoring24.diagnostics.OperationTrace.mark("sofia_finish_sync", "", "failed", 0) }
+        }, { yield ->
+            runCatching { picked = pickups.sync(yield) }
+                .onFailure { com.tailoring24.diagnostics.OperationTrace.mark("sofia_pickup_sync", "", "failed", 0) }
+        })
+        return progress to picked
+    }
 }
 
 class QueueJob : JobService() {
@@ -52,8 +66,7 @@ class QueueJob : JobService() {
                 val finishes = Queues.finishes(this); val pickups = Queues.pickups(this)
                 if (Queues.syncing.compareAndSet(false, true)) {
                     try {
-                        runCatching { finishes.sync() }.onFailure { com.tailoring24.diagnostics.OperationTrace.mark("sofia_finish_sync", "", "failed", 0) }
-                        runCatching { pickups.sync() }.onFailure { com.tailoring24.diagnostics.OperationTrace.mark("sofia_pickup_sync", "", "failed", 0) }
+                        runCatching { Queues.syncPass(finishes, pickups) }.onFailure { com.tailoring24.diagnostics.OperationTrace.mark("sofia_finish_sync", "", "failed", 0) }
                     } finally { Queues.syncing.set(false) }
                 }
                 Queues.findLog(this).settleTaps({ e -> pickups.latest(e.receipt, e.txn) }) // before a settled tap ages out of its queue
@@ -61,7 +74,7 @@ class QueueJob : JobService() {
                 com.tailoring24.diagnostics.OperationTrace.mark("sofia_background_queue", "", if (again) "still_pending" else "empty", 0)
             } catch (e: Throwable) { again = true; Log.d("TailorCounter", "queue job: ${e.javaClass.simpleName}") }
             jobFinished(params, false)
-            if (again) schedule(applicationContext, 60_000)
+            if (again) schedule(applicationContext, if (Queues.workPriority.waiting()) 0 else 60_000)
         }.start()
         return true
     }

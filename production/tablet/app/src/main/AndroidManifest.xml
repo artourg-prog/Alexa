@@ -59,5 +59,11 @@
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".QueueJob" android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+            <activity android:name="com.tailoring24.updates.UpdateReadyActivity" android:exported="false" />
+        <meta-data android:name="com.tailoring24.updates.SETTINGS" android:value="" />
+        <meta-data android:name="com.tailoring24.updates.PROBE" android:value="com.tailorshop.counter.UpdateAvailabilityProbe" />
+        <provider android:name="com.tailoring24.updates.AvailabilityProvider" android:authorities="${applicationId}.update-availability" android:exported="false" />
+        <service android:name="com.tailoring24.updates.AvailabilityJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
+        <receiver android:name="com.tailoring24.updates.AvailabilityBoot" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter></receiver>
     </application>
 </manifest>

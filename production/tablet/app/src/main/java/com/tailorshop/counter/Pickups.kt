@@ -161,7 +161,7 @@ class Pickups(
     }
 
     /** Sends what isn't sent yet and asks for the outcome of the rest. Network; call off the main thread. */
-    fun sync(): Outcome {
+    fun sync(shouldYield: () -> Boolean = { false }): Outcome {
         if (!configured()) return Outcome(emptyList(), emptyList(), emptyList(), false)
         val cfg = JSONObject(configFile.readText().trim())
         val url = cfg.getString("url"); val secret = cfg.getString("secret")
@@ -174,6 +174,7 @@ class Pickups(
             reqs.filter { it.durable && it.status !in FINAL }.toList()
         }
         for (r in todo.filter { !it.sent }) {
+            if (shouldYield()) return out(false)
             val res = post(url, JSONObject().put("secret", secret).put("mode", "pickupRequest").put("requestId", r.id)
                 .put("receipt", r.receipt).put("revision", "").put("at", java.time.Instant.ofEpochMilli(r.at).toString())
                 .also { if (r.txn.isNotEmpty()) it.put("txnId", r.txn) })
@@ -187,6 +188,7 @@ class Pickups(
             }
         }
         for (batch in batches(todo.filter { it.sent }.map { it.id })) {
+            if (shouldYield()) return out(false)
             val res = post(url, JSONObject().put("secret", secret).put("mode", "pickupStatus").put("requestIds", JSONArray(batch)))
             if (res.optString("result") == "DENIED") return out(true)
             val states = res.optJSONObject("states") ?: res.optJSONObject("statuses") ?: res
