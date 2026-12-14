@@ -4,6 +4,8 @@
 
 Accepted the existing Sofia Mac corrective patch at 6f9f6a7. Tablet versionCode/versionName are now 104/104. All 285 JVM tests pass with zero failures, errors or skips; debug and release assemblies pass. The locally prepared Samsung APK retains the installed debug build variant and original signing certificate. The older 103 artifact is retained locally as the rollback source. Phone, Z5 and the separate payment candidate remain untouched. No Drive upload or manifest change. Installation and live latency acceptance are not yet claimed by this checkpoint.
 
+Installation checkpoint: the owner-authorized in-place tablet update completed successfully and installed 104/104 was independently read back. Privacy-safe pre/post fingerprints of existing durable work identities, bindings and message choices matched. Actual worker-entry latency and physical UI acceptance remain unmeasured; unit-test throughput is not a live speed claim. No synthetic business action was submitted.
+
 ## December 14 — corrective patch for the synchronization priority candidate (review findings 1-3)
 
 Branch `sofia-mac/tablet-sync-coalesce` from exact `1eedd50`, tablet source only. Not merged, released, installed or version-bumped; versionCode stays 103. Phone source, Z5 and the separate payment candidate are untouched.
