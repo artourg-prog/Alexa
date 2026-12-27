@@ -45,7 +45,7 @@ object Wake {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Wake the counter screen", NotificationManager.IMPORTANCE_HIGH)
                 .apply { setSound(null, null); enableVibration(false) })
             val pi = screen(ctx, 99)
-            Log.d("TailorCounter", "wake fired, full screen allowed=${nm.canUseFullScreenIntent()}")
+            Log.d("TailorCounter", "wake fired, full screen allowed=${android.os.Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent()}")
             nm.notify(NOTE_ID, Notification.Builder(ctx, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentTitle("Tailor Counter").setContentText("Opening the counter screen")

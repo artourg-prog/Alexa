@@ -1,8 +1,14 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
 
+// The shop database's address and PUBLIC key come from local.properties (direct.url, direct.publicKey), never from Git.
+val directProps = Properties().apply { rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) } }
+
 android {
+    buildFeatures { buildConfig = true }
     namespace = "com.tailorshop.counter"
     compileSdk = 36
     ndkVersion = "28.2.13676358"
@@ -14,8 +20,10 @@ android {
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }
         targetSdk = 36
-        versionCode = 105
-        versionName = "105"
+        versionCode = 106
+        versionName = "106"
+        buildConfigField("String", "DIRECT_URL", "\"" + directProps.getProperty("direct.url", "") + "\"")
+        buildConfigField("String", "DIRECT_PUBLIC_KEY", "\"" + directProps.getProperty("direct.publicKey", "") + "\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

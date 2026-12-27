@@ -40,7 +40,7 @@ class SemanticClient(private val context:Context) {
                 con.setRequestProperty("Authorization","Bearer ${cfg.getString("token")}")
                 con.outputStream.use { it.write(payload.publicJson(c).toString().toByteArray()) }
                 if(con.responseCode!=200)return null
-                val response=con.inputStream.use { input -> val bytes=input.readNBytes(4097);require(bytes.size<=4096);JSONObject(String(bytes)) }
+                val response=con.inputStream.use { input -> val bytes=ByteArray(4097).let { b -> var n=0;while(n<b.size) { val r=input.read(b,n,b.size-n);if(r<0)break;n+=r };b.copyOf(n) };require(bytes.size<=4096);JSONObject(String(bytes)) }
                 SafeIntent.validate(PrivateTokens.decode(response,payload,c),text,c)
             } finally { con.disconnect() }
         } catch(_:Exception) { null }

@@ -22,6 +22,7 @@ class Finishes(
     private val replace: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
     private val poster: ((String, JSONObject) -> JSONObject)? = null, // tests: a fake Reader
     private val clock: () -> Long = System::currentTimeMillis,
+    private val direct: ((Item) -> Unit)? = null, // the shop's own database, told beside Google and never waited for
 ) {
     data class Item(
         val scanId: String, val worker: String, val receipt: String, val scannedAt: String, val createdMs: Long,
@@ -304,6 +305,7 @@ class Finishes(
             if (i.scan == "" || i.scan == "UNKNOWN") {
                 val scan = JSONObject().put("scanId", i.scanId).put("workerId", i.worker).put("receipt", i.receipt).put("scannedAt", i.scannedAt)
                     .also { if (i.expectedTx.isNotEmpty()) it.put("txId", i.expectedTx) }
+                runCatching { direct?.invoke(before) }
                 val r = post(url, JSONObject().put("secret", secret).put("mode", "addScan").put("scan", scan))
                 if (!r.optBoolean("ok", false)) { if (!r.optBoolean("retry", false)) synchronized(this) { i.reason = r.optString("error") }; continue }
                 synchronized(this) { if (i.sentMs == 0L) i.sentMs = System.currentTimeMillis(); applyScan(i, r) }
