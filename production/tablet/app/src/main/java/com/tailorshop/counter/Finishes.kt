@@ -57,6 +57,7 @@ class Finishes(
         /** How often one pass asks again about an entry (owner 12-27: 26645 stayed "Pending" while a pass worked through old
          *  entries for 4.5 min): a fresh one on every pass, the rest of its first day once a minute, older ones every 10 min. */
         const val FRESH_MS = 10 * 60_000L
+        const val OLD_PER_PASS = 3
         fun askEveryMs(ageMs: Long): Long = when {
             ageMs < FRESH_MS -> 0L
             ageMs < 24 * 3600_000L -> 60_000L
@@ -149,6 +150,13 @@ class Finishes(
         if (i.scan == "" || i.scan == "UNKNOWN" || i.sendSms && i.sms == "") return true
         val last = asked[i.scanId] ?: return true
         return now - last >= askEveryMs(now - i.createdMs) || now < last
+    }
+
+    /** Everything from the last day and everything never sent, then only a few old ones, the longest-waiting first: a round stays
+     *  short however many old texts are on hold (47 on 12-27), so today's entries are never behind them. */
+    private fun shortPass(all: List<Item>, now: Long): List<Item> {
+        val (first, old) = all.partition { now - it.createdMs < 24 * 3600_000L || it.scan == "" || it.scan == "UNKNOWN" || it.sendSms && it.sms == "" }
+        return first + old.sortedBy { asked[it.scanId] ?: 0L }.take(OLD_PER_PASS)
     }
 
     /** An entry saved in the last minutes is still unfinished: the background job comes back soon. */
@@ -286,6 +294,7 @@ class Finishes(
             items.filter { it.durable && (onlyId == null || it.scanId == onlyId) && (it.scan !in SCAN_FINAL || reportPending(it) || (it.sendSms && it.sms !in SMS_FINAL)) &&
                 (onlyId != null || due(it, clock())) }
                 .sortedByDescending { it.createdMs }
+                .let { all -> if (onlyId != null) all else shortPass(all, clock()) }
         }
         for (i in todo) {
             if (shouldYield()) break

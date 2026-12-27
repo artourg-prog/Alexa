@@ -65,4 +65,15 @@ class FastStatusTest {
         assertEquals(10_000L, QueueJob.retryDelay(true, false, true)); assertEquals(60_000L, QueueJob.retryDelay(true, false))
         assertEquals(0L, QueueJob.retryDelay(true, true, true))
     }
+
+    @Test fun aRoundTakesOnlyAFewOldOnesAndEveryOldOneGetsItsTurn() {
+        val f = queue()
+        repeat(20) { f.add("Artour", "${10000 + it}", false, t0 - 3 * 24 * 3600_000L) }
+        f.sync(); assertEquals(20, asked.count { it.startsWith("addScan") }) // never sent: all go out at once
+        now += 11 * 60_000L
+        val fresh = f.add("Artour", "26645", false, now)!!
+        val seen = mutableSetOf<String>()
+        repeat(7) { asked.clear(); f.sync(); assertTrue(asked.size <= 1 + Finishes.OLD_PER_PASS); assertTrue(asked.first().endsWith(if (it == 0) "26645" else fresh.scanId)); seen += asked.drop(1); now += 5_000 }
+        assertEquals(20, seen.size)
+    }
 }
