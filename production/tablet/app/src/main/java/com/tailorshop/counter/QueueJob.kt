@@ -46,7 +46,7 @@ class QueueJob : JobService() {
         private const val JOB_ID = 4302
 
         /** Queue a run (no-op when one is already waiting). Off-network it waits for the network, after a short delay. */
-        fun schedule(ctx: Context, delayMs: Long = 15_000) {
+        fun schedule(ctx: Context, delayMs: Long = 3_000) {
             val js = ctx.getSystemService(JobScheduler::class.java) ?: return
             if (js.getPendingJob(JOB_ID) != null) return
             runCatching {
@@ -58,7 +58,7 @@ class QueueJob : JobService() {
 
         /** Immediately again only when THIS job ran a pass and work is still latched. When another (foreground) pass
          *  held the gate, that holder takes the latched work itself; rescheduling at 0 would only spin while it runs. */
-        fun retryDelay(ran: Boolean, waiting: Boolean): Long = if (ran && waiting) 0L else 60_000L
+        fun retryDelay(ran: Boolean, waiting: Boolean, fresh: Boolean = false): Long = if (ran && waiting) 0L else if (fresh) 10_000L else 60_000L
 
         /** Anything still to send or confirm in the two durable queues. */
         fun unfinished(finishes: Finishes, pickups: Pickups): Boolean =
@@ -69,17 +69,18 @@ class QueueJob : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         Thread {
-            var again = false; var ran = false
+            var again = false; var ran = false; var fresh = false
             try {
                 val finishes = Queues.finishes(this); val pickups = Queues.pickups(this)
                 ran = runCatching { Queues.syncGated(finishes, pickups) }
                     .onFailure { com.tailoring24.diagnostics.OperationTrace.mark("sofia_finish_sync", "", "failed", 0) }.getOrDefault(true)
                 Queues.findLog(this).settleTaps({ e -> pickups.latest(e.receipt, e.txn) }) // before a settled tap ages out of its queue
                 again = unfinished(finishes, pickups)
+                fresh = finishes.freshUnfinished()
                 com.tailoring24.diagnostics.OperationTrace.mark("sofia_background_queue", "", if (again) "still_pending" else "empty", 0)
             } catch (e: Throwable) { again = true; Log.d("TailorCounter", "queue job: ${e.javaClass.simpleName}") }
             jobFinished(params, false)
-            if (again) schedule(applicationContext, retryDelay(ran, Queues.workPriority.waiting()))
+            if (again) schedule(applicationContext, retryDelay(ran, Queues.workPriority.waiting(), fresh))
         }.start()
         return true
     }

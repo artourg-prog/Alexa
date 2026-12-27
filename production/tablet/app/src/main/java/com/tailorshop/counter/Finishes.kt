@@ -21,6 +21,7 @@ class Finishes(
     private val dir: File,
     private val replace: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
     private val poster: ((String, JSONObject) -> JSONObject)? = null, // tests: a fake Reader
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     data class Item(
         val scanId: String, val worker: String, val receipt: String, val scannedAt: String, val createdMs: Long,
@@ -53,6 +54,14 @@ class Finishes(
         val SCAN_FINAL = setOf("ADDED", "ALREADY", "REJECTED", "HELD")
         val SCAN_APPLIED = setOf("ADDED", "ALREADY")
         val SMS_FINAL = setOf("SENT", "FAILED", "NO_PHONE", "BAD_PHONE", "AMBIGUOUS", "NOT_FOUND", "UNSURE", "REJECTED")
+        /** How often one pass asks again about an entry (owner 12-27: 26645 stayed "Pending" while a pass worked through old
+         *  entries for 4.5 min): a fresh one on every pass, the rest of its first day once a minute, older ones every 10 min. */
+        const val FRESH_MS = 10 * 60_000L
+        fun askEveryMs(ageMs: Long): Long = when {
+            ageMs < FRESH_MS -> 0L
+            ageMs < 24 * 3600_000L -> 60_000L
+            else -> 10 * 60_000L
+        }
         private const val TIMEOUT_MS = 25_000 // Apps Script can take over 10 s on a cold start; every call is safe to repeat
 
         fun recorded(i: Item) = i.scan in SCAN_APPLIED && i.reportState == "RECORDED" && ReportConfirmation.validDay(i.workday)
@@ -118,8 +127,8 @@ class Finishes(
             i.scan == "REJECTED" -> "Failed · ${scanText(i, false)}"
             receiptNotFound(i) -> "Failed · receipt not in the master list"
             i.scan in SCAN_APPLIED -> if (i.reportState == "UNCONFIRMED") "Applied on tablet · Daily Report not confirmed" else "Applied on tablet · waiting for Daily Report"
-            i.scan.isEmpty() -> "Scanned · not sent yet"
-            else -> "Pending · waiting for the tablet"
+            i.scan.isEmpty() -> "Saved here · sending to Daily Report"
+            else -> "Sent · waiting for the Daily Report tablet"
         } + if (i.sendSms) " · ${smsText(i, false)}" else ""
 
         /** Needs a person: refused, held, not in the master list, or an SMS that ended without being sent. */
@@ -133,6 +142,19 @@ class Finishes(
     private val queueFile = File(dir, "finish-queue.json")
     private val tmpFile = File(dir, "finish-queue.tmp")
     private val items = mutableListOf<Item>()
+    private val asked = HashMap<String, Long>() // scanId → last time an ordinary pass asked about it (not saved: a restart asks at once)
+
+    /** Never sent yet = always due; otherwise by age. */
+    private fun due(i: Item, now: Long): Boolean {
+        if (i.scan == "" || i.scan == "UNKNOWN" || i.sendSms && i.sms == "") return true
+        val last = asked[i.scanId] ?: return true
+        return now - last >= askEveryMs(now - i.createdMs) || now < last
+    }
+
+    /** An entry saved in the last minutes is still unfinished: the background job comes back soon. */
+    @Synchronized fun freshUnfinished(): Boolean = items.any {
+        clock() - it.createdMs < FRESH_MS && (it.scan !in SCAN_FINAL || reportPending(it) || it.sendSms && it.sms !in SMS_FINAL)
+    }
     private val reviewedFile = File(dir, "finish-reviewed.json")
     private val reviewedTmp = File(dir, "finish-reviewed.tmp")
     private val warningFile=File(dir,"finish-queue.warning")
@@ -261,11 +283,13 @@ class Finishes(
         val changed = mutableListOf<Item>()
         val todo = synchronized(this) {
             if (items.any { !it.durable }) save()
-            items.filter { it.durable && (onlyId == null || it.scanId == onlyId) && (it.scan !in SCAN_FINAL || reportPending(it) || (it.sendSms && it.sms !in SMS_FINAL)) }
+            items.filter { it.durable && (onlyId == null || it.scanId == onlyId) && (it.scan !in SCAN_FINAL || reportPending(it) || (it.sendSms && it.sms !in SMS_FINAL)) &&
+                (onlyId != null || due(it, clock())) }
                 .sortedByDescending { it.createdMs }
         }
         for (i in todo) {
             if (shouldYield()) break
+            synchronized(this) { asked[i.scanId] = clock() }
             val before = i.copy()
             try {
             if (i.scan == "" || i.scan == "UNKNOWN") {

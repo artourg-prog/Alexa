@@ -14,8 +14,8 @@ android {
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }
         targetSdk = 36
-        versionCode = 104
-        versionName = "104"
+        versionCode = 105
+        versionName = "105"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
