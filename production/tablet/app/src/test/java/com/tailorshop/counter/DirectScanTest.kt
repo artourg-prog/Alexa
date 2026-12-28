@@ -8,7 +8,7 @@ import java.nio.file.Files
 
 /** The shop database beside Google: told with the same ID, never able to change what Google's answer does. Made-up data. */
 class DirectScanTest {
-    private fun run(direct: ((Finishes.Item) -> Unit)?, google: () -> JSONObject): Pair<Finishes.Item, List<JSONObject>> {
+    private fun run(direct: ((Finishes.Item, String) -> Unit)?, google: () -> JSONObject): Pair<Finishes.Item, List<JSONObject>> {
         val dir = Files.createTempDirectory("sofia-direct").toFile()
         try {
             File(dir, "finish-config.json").writeText("{url:'https://example.invalid',secret:'test-only',workers:[Tester]}")
@@ -21,10 +21,11 @@ class DirectScanTest {
     }
 
     @Test fun toldBeforeGoogleWithTheSameScan() {
-        val told = mutableListOf<Finishes.Item>(); var first = false
-        val (item, sent) = run({ told += it }) { first = told.size == 1; JSONObject("{ok:true,status:ACCEPTED}") }
+        val told = mutableListOf<Finishes.Item>(); val answers = mutableListOf<String>(); var first = false
+        val (item, sent) = run({ i, a -> told += i; answers += a }) { first = told.size == 1; JSONObject("{ok:true,status:ACCEPTED}") }
         assertTrue(first)
-        val google = sent.first { it.optString("mode") == "addScan" }.getJSONObject("scan"); val ours = DirectScan.scan(told.single())
+        val google = sent.first { it.optString("mode") == "addScan" }.getJSONObject("scan"); val ours = DirectScan.scan(told.first())
+        assertEquals(listOf("", "yes"), answers); assertEquals(1, told.map { it.scanId }.toSet().size)
         assertEquals(google.getString("scanId"), ours.getString("scanId"))
         assertEquals(google.getString("receipt"), ours.getString("receipt"))
         assertEquals(google.getString("workerId"), ours.getString("worker"))
@@ -33,13 +34,18 @@ class DirectScanTest {
     }
 
     @Test fun aBrokenDatabaseChangesNothing() {
-        val (item, sent) = run({ throw IllegalStateException("down") }) { JSONObject("{ok:true,status:ACCEPTED}") }
+        val (item, sent) = run({ _, _ -> throw IllegalStateException("down") }) { JSONObject("{ok:true,status:ACCEPTED}") }
         assertEquals("ACCEPTED", item.scan)
         assertEquals(1, sent.count { it.optString("mode") == "addScan" })
     }
 
     @Test fun googleStillDecides() {
-        assertEquals("the scan stays to be sent", "", run({ }) { JSONObject("{ok:false,retry:true}") }.first.scan)
-        assertEquals("REJECTED", run({ }) { JSONObject("{ok:true,status:REJECTED,reason:x}") }.first.scan)
+        val a = mutableListOf<String>(); val keep: (Finishes.Item, String) -> Unit = { _, g -> a += g }
+        assertEquals("the scan stays to be sent", "", run(keep) { JSONObject("{ok:false,retry:true}") }.first.scan)
+        assertEquals(listOf(""), a); a.clear()
+        assertEquals("REJECTED", run(keep) { JSONObject("{ok:true,status:REJECTED,reason:x}") }.first.scan)
+        assertEquals(listOf("", "no"), a); a.clear()
+        run(keep) { JSONObject("{ok:true,status:UNVERIFIED}") }
+        assertEquals("not decided yet", listOf(""), a)
     }
 }

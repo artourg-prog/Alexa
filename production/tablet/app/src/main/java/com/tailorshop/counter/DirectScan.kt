@@ -21,7 +21,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Tells the shop's own database (Supabase) about a finished job at the moment Sofia sends it to Google, so the Daily Report
- * tablet has it in under a second. Google's answer stays the only one Sofia goes by: nothing here is waited for, and a failure
+ * tablet knows it in under a second, and may use it once Google's yes is passed on. Google's answer stays the only one Sofia goes by: nothing here is waited for, and a failure
  * changes nothing. The tablet holds only its own pass, which works once the shop approves the tablet. Off without the address.
  */
 class DirectScan(
@@ -31,7 +31,7 @@ class DirectScan(
     private var askAfter = 0L
 
     /** Blocking. True when the database has the scan. Never throws. */
-    @Synchronized fun tell(i: Finishes.Item): Boolean = try {
+    @Synchronized fun tell(i: Finishes.Item, google: String = ""): Boolean = try {
         val pass = pass()
         if (prefs.getString("state", "") != "APPROVED" && clock() >= askAfter) {
             askAfter = clock() + 60_000
@@ -39,7 +39,7 @@ class DirectScan(
             prefs.edit().putString("state", JSONTokener(wire("shop_device_ask", ask)).nextValue().toString()).apply()
         }
         if (prefs.getString("state", "") != "APPROVED") false else {
-            val r = JSONObject(wire("shop_put_scan", JSONObject().put("p_token", pass).put("p_scan", scan(i))))
+            val r = JSONObject(wire("shop_put_scan", JSONObject().put("p_token", pass).put("p_scan", scan(i, google))))
             if (!r.optBoolean("ok") && r.optString("error") != "not a scan") prefs.edit().putString("state", "").apply() // switched off
             r.optString("result") in setOf("saved", "already")
         }
@@ -51,19 +51,22 @@ class DirectScan(
     }
 
     companion object {
-        fun scan(i: Finishes.Item): JSONObject = JSONObject().put("scanId", i.scanId).put("worker", i.worker).put("receipt", i.receipt)
-            .put("txId", i.expectedTx).put("scannedAt", i.scannedAt).put("source", "sofia")
+        fun scan(i: Finishes.Item, google: String = ""): JSONObject = JSONObject().put("scanId", i.scanId).put("worker", i.worker).put("receipt", i.receipt)
+            .put("txId", i.expectedTx).put("scannedAt", i.scannedAt).put("source", "sofia").also { if (google.isNotEmpty()) it.put("google", google) }
+
+        /** Google's answer as passed on: only its yes lets the tablet use the scan. "" = not decided yet. */
+        fun answer(scan: String) = when (scan) { "ACCEPTED", "ADDED", "ALREADY" -> "yes"; "REJECTED", "HELD" -> "no"; else -> "" }
 
         private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
         fun hash(s: String) = hex(MessageDigest.getInstance("SHA-256").digest(s.toByteArray()))
 
         /** The one the app uses: its own thread, so Google's request is never behind it. Null when off. */
-        fun start(ctx: Context): ((Finishes.Item) -> Unit)? {
+        fun start(ctx: Context): ((Finishes.Item, String) -> Unit)? {
             if (BuildConfig.DIRECT_URL.isEmpty() || BuildConfig.DIRECT_PUBLIC_KEY.isEmpty()) return null
             val d = DirectScan(ctx.applicationContext.getSharedPreferences("direct_scans", Context.MODE_PRIVATE), ::encrypt, ::decrypt, wire = ::post)
             val thread = Executors.newSingleThreadExecutor { r -> Thread(r, "direct-scan").apply { isDaemon = true } }
-            return { i -> thread.execute { val t = System.currentTimeMillis(); val ok = d.tell(i)
-                Log.i("TailorCounter", "direct scan ${if (ok) "saved" else "left to Google"} in ${System.currentTimeMillis() - t} ms") } }
+            return { i, google -> thread.execute { val t = System.currentTimeMillis(); val ok = d.tell(i, google)
+                Log.i("TailorCounter", "direct scan $google ${if (ok) "saved" else "left to Google"} in ${System.currentTimeMillis() - t} ms") } }
         }
 
         private fun post(function: String, body: JSONObject): String {
