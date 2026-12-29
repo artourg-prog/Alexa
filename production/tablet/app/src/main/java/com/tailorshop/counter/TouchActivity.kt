@@ -140,6 +140,7 @@ class TouchActivity : Activity() {
 
     override fun onResume() {
         super.onResume(); resumed = true; Wake.clear(this)
+        directory.execute { runCatching { finishes.refreshDirectory() } } // 108: the workers list without waiting for a Find
         TabletBars.hide(window)
         main.removeCallbacks(ticker); main.post(ticker)
         restartBoardIdle()

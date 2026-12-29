@@ -1,5 +1,26 @@
 # Sofia Android (historical repository name Alexa) — status
 
+## December 29: tablet 108, the workers list without waiting for a Find (Sofia Mac, candidate)
+
+**107 is installed** on the SM-T820, in place over 106.
+- Read back: code 107, APK SHA-256 `c9d5c2d8…15588e`.
+- Finish queue unchanged: 82 entries, 0 never sent.
+- Pickups: 10, 0 unsent.
+- Device APPROVED in the database.
+- Receipts is back in front.
+
+**Gap found:** 107 asks for the workers list only when it reads its order lists (a Find, a reopened row, Picked up), so a fresh start has no list from the database until the first Find. Until then the config's list is used, which is safe.
+
+**108:** also asks when Sofia comes to the front, on the same own thread and no more than every 10 minutes. It's one line in `TouchActivity.onResume`. There's no unit test for it: the JVM tests have no Activity runner. It is covered on the device by the readback (the workers file appears after opening Sofia).
+
+**Tests:** 301/301.
+
+**Artifact:** debug build, cert `d7ec11ce…5846a8`, 160,725,884 B, SHA-256 `438ae31f702c35accc8fed42b831eebf5432cc9616153bbdddca3e3a767fd701`.
+
+**Rollback:** 107's installed APK; a forward renumber if ever needed.
+
+**Not installed.**
+
 ## December 29: tablet 107, receipt lookup and workers list from the new database first (Sofia Mac, candidate, not released)
 
 Task supabase-clean-cutover. Branch `sofia-mac/tablet-107-supabase-lookup`. Base: `2f16199`, tablet 106, the build installed on the SM-T820 (APK byte-identical to the 12-27 20:18 debug build of that commit).
