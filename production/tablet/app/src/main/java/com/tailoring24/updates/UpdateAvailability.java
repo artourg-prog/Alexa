@@ -59,6 +59,16 @@ public final class UpdateAvailability {
         lane.execute(()->{try{check(c);}catch(Exception ignored){}finally{busy.set(false);}});
     }
     /** 116: no timer. Cancels the 30-minute job that builds up to 115 scheduled (it was persisted, so it outlives the update). */
+    /** 116: the database's "updates" push (036, a new build in its storage): look now, whatever the hourly limit; then install as
+     *  the app's own updater does (same checks: package, higher version, SHA-256, same key), Wi-Fi only. */
+    public static void pushed(Context c){
+        if(!busy.compareAndSet(false,true))return;
+        lane.execute(()->{try{check(c);Offer o=fetchedNewer(c);if(o!=null&&wifi(c))install(c);}catch(Exception ignored){}finally{busy.set(false);}});
+    }
+    static Offer fetchedNewer(Context c){long code=prefs(c).getLong("code",0);return code>installed(c)?new Offer(code,prefs(c).getString("version","")):null;}
+    static void install(Context c)throws Exception{
+        Class.forName(probeClass(c)).getMethod("install",Context.class).invoke(null,c);
+    }
     static void schedule(Context c){
         JobScheduler js=c.getSystemService(JobScheduler.class);if(js!=null)js.cancel(JOB);
     }

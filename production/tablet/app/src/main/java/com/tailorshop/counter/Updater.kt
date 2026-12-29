@@ -218,15 +218,11 @@ object Updater {
 
     // ---- once a day, on Wi-Fi ----
 
+    /** 116 (Art 8197766186: no timers): the 8 AM install alarm is gone; the database's "updates" push and the look on opening
+     *  take its place. Cancels the alarm an older version set (same request code), so nothing wakes the device for it. */
     fun scheduleNight(ctx: Context) {
-        val now = ZonedDateTime.now(shopZone)
-        var at = now.withHour(NIGHT_HOUR).withMinute(0).withSecond(0).withNano(0)
-        if (!at.isAfter(now)) at = at.plusDays(1)
         val am = ctx.getSystemService(AlarmManager::class.java) ?: return
-        val pi = PendingIntent.getBroadcast(ctx, 2, Intent(ctx, NightAlarm::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        try { am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.toInstant().toEpochMilli(), pi) }
-        catch (e: SecurityException) { Log.d(TAG, "can't schedule update check: ${e.message}") }
+        am.cancel(PendingIntent.getBroadcast(ctx, 2, Intent(ctx, NightAlarm::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
     }
 
     fun runJobSoon(ctx: Context) {
@@ -236,7 +232,7 @@ object Updater {
     }
 
     class NightAlarm : BroadcastReceiver() {
-        override fun onReceive(ctx: Context, intent: Intent) { runJobSoon(ctx); scheduleNight(ctx) }
+        override fun onReceive(ctx: Context, intent: Intent) { scheduleNight(ctx) } // 116: an old alarm only cancels itself
     }
 
     class UpdateJob : JobService() {

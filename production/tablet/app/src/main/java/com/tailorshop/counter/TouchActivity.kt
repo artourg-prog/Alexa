@@ -82,12 +82,27 @@ class TouchActivity : Activity() {
             }
         }
     }
+    // 116 (Art 8197766186): while the screen shows, only work still waiting to be sent or confirmed is retried here (the
+    // durable QueueJob does the same with the app closed); with nothing waiting it touches no network. Data comes on the push.
     private val ticker = object : Runnable {
         override fun run() {
             if (!resumed) return
             Updater.confirmIntent?.let { Updater.confirmIntent = null; startActivity(it) }
-            synchronizeQueues()
+            if (QueueJob.unfinished(finishes, pickups)) synchronizeQueues()
             main.postDelayed(this, 5000)
+        }
+    }
+    // 116: the database's push (016 shop-news). A change → one read of the lists (several within 1.5 s → one read); "updates" →
+    // the update check; joined → a catch-up read. Lost → reopened while the screen shows, 5 s doubling to 5 min.
+    private val signal by lazy { ShopSignal(BuildConfig.DIRECT_URL, BuildConfig.DIRECT_PUBLIC_KEY) { what -> main.post { news(what) } } }
+    private var reconnectMs = 5_000L
+    private val reopen = Runnable { if (resumed && !destroyed) signal.open() }
+    private val pushedRead = Runnable { if (!destroyed) reads.execute { runCatching { refreshLists(); settleFinds() } }; synchronizeQueues() }
+    private fun news(what: String) {
+        when (what) {
+            "lost" -> if (resumed && !destroyed) { main.removeCallbacks(reopen); main.postDelayed(reopen, reconnectMs); reconnectMs = minOf(300_000L, reconnectMs * 2) }
+            "updates" -> com.tailoring24.updates.UpdateAvailability.pushed(applicationContext)
+            else -> { if (what == "joined") reconnectMs = 5_000L; main.removeCallbacks(pushedRead); main.postDelayed(pushedRead, 1_500) }
         }
     }
 
@@ -144,6 +159,7 @@ class TouchActivity : Activity() {
         TabletBars.hide(window)
         main.removeCallbacks(ticker); main.post(ticker)
         restartBoardIdle()
+        signal.open()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -194,6 +210,7 @@ class TouchActivity : Activity() {
 
     override fun onPause() {
         resumed = false; main.removeCallbacks(ticker); main.removeCallbacks(boardCheck); tts?.stop()
+        main.removeCallbacks(reopen); main.removeCallbacks(pushedRead); signal.close()
         // Unfinished saved work / pickup taps keep going in the background (screen off, app closed, restart).
         if (QueueJob.unfinished(finishes, pickups)) QueueJob.schedule(this)
         super.onPause()
