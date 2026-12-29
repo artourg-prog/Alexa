@@ -85,9 +85,10 @@ class Direct(
         }
 
         /** shop_report_state reply → the Reader's receiptReportStatus answer (records of date / worker / receiptId / savedAt),
-         *  or null when the database can't say. */
+         *  or null when the database can't say. No record at all is also null: October's reports (and any day the copier
+         *  missed) aren't in the database, so its "not in a saved report" may be wrong; the Reader decides (review 8178241042). */
         fun reportState(reply: JSONObject): JSONObject? {
-            if (!reply.optBoolean("ok", false) || reply.optJSONArray("records") == null) return null
+            if (!reply.optBoolean("ok", false) || (reply.optJSONArray("records")?.length() ?: 0) == 0) return null
             return JSONObject(reply.toString()).put("source", "savedReports").put("truncated", reply.getJSONArray("records").length() >= 100)
         }
     }

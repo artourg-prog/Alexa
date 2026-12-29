@@ -187,6 +187,15 @@ class DirectTest {
         assertEquals(listOf("receiptReportStatus"), log)
     }
 
+    /** Review 8178241042: October's reports aren't in the database, so "no record" there goes to the Reader. */
+    @Test fun noReportRecordInTheDatabaseLetsTheReaderDecide() {
+        report = JSONObject().put("ok", true).put("number", "9999002").put("several", false).put("records", JSONArray())
+        assertNull(db().reportState("9999002"))
+        val log = mutableListOf<String>()
+        readerFinishes(db(), log = log).reportStatus("9999002")
+        assertEquals(listOf("receiptReportStatus"), log)
+    }
+
     @Test fun aFullNumberFindsAnOrderKnownByItsLastFourDigits() {
         val orders = Lookup.parseOrders(db().orders()!!.rows)
         assertEquals(2, Lookup.find(Query.FullPhone("7025554321"), orders).size)

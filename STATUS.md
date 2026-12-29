@@ -18,13 +18,13 @@ On 108 (`6a331c07`). Uses Daily Report's 029 (`shop_sofia_orders`, `shop_report_
 - A full number said out loud matches on its last 4 when that's all that is known, so the screen shows every order with those 4 digits; the name tells them apart.
 - The copy kept on the device holds only the last 4 digits from now on.
 
-**Report state.** The finish entry's "in a saved report?" check and the voice question read `shop_report_state` first, in the Reader's answer shape (`source: savedReports` added). When the database can't say, the Reader is asked.
+**Report state.** The finish entry's "in a saved report?" check and the voice question read `shop_report_state` first, in the Reader's answer shape (`source: savedReports` added). When the database can't say, the Reader is asked. An answer with **no record** goes to the Reader too (review 8178241042): October's reports aren't in the database, so its "not in a saved report" could be a false no.
 
 **Not changed.** The "ready" text stays with the Reader until Daily Report moves its claim to `shop_message`. Nothing here writes to the database.
 
-**Tests:** 306/306 (+5: tabs from the database, unchanged list, no whole list → Google, report shape and Reader fallback, full number on last 4).
+**Tests:** 307/307 (+6: tabs from the database, unchanged list, no whole list → Google, report shape and Reader fallback, no report record → Reader, full number on last 4).
 
-**Artifact:** debug, cert `d7ec11ce…5846a8`, 160,725,884 B, SHA-256 `54fa28de91135872da90c659eb3d0fed377e4f51e4b3534cac884856bd0ccf31`.
+**Artifact:** debug, cert `d7ec11ce…5846a8`, 161,308,976 B, SHA-256 `d691c3bfaa773318daaf0881eef47ad09e14adf81ae9c1ecd176d2e892248d15`.
 
 **Not installed.** Rollback: the installed build.
 
