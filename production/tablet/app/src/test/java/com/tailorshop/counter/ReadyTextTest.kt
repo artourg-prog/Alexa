@@ -24,6 +24,7 @@ class ReadyTextTest {
                 "none" -> throw java.io.IOException("HTTP 404")
                 "lost" -> { rows.getOrPut(r.getString("requestId")) { state }; throw java.net.SocketTimeoutException() } // saved, answer lost
                 "refuse" -> JSONObject().put("ok", false).put("error", "waiting for approval").toString()
+                "odd" -> JSONObject().put("ok", false).put("error", "something else").toString()
                 else -> { val id = r.getString("requestId"); val first = id !in rows; rows[id] = state
                     JSONObject().put("ok", true).put("requestId", id).put("state", rows[id]).put("reason", "").put("first", first).toString() }
             }
@@ -107,6 +108,15 @@ class ReadyTextTest {
         f.sync()
         assertEquals("reader", f.get(i.scanId)!!.smsVia)
         assertEquals(1, r.texts())
+    }
+
+    @Test fun anyOtherRefusalKeepsTheRequestWithTheDatabase() {
+        val d = dir(); val db = Db().apply { mode = "odd" }; val r = Reader()
+        val f = finishes(d, db, r)
+        val i = f.add("Andrei", "9999002", sendSms = true)!!
+        f.sync(); f.sync()
+        assertEquals("db", f.get(i.scanId)!!.smsVia)
+        assertEquals(0, r.texts())
     }
 
     @Test fun noDatabaseInTheBuildIsTodaysReader() {

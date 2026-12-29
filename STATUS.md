@@ -1,5 +1,9 @@
 # Sofia Android (historical repository name Alexa) — status
 
+## December 29: tablet 112, Receipts Cloud's change 2 for the ready text (Sofia Mac, candidate)
+
+On 111 (`72e6fc67`, approved and held). Only `unknown device`, `waiting for approval` and `not a request` (plus 404 or no address) send a request to the Reader; any other `ok:false` keeps it with the database. `txId` is sent only in the receipt-ID form. The database side is on 24ht-daily-report branch `sofia-mac/ready-request`. Tests 323/323. **Not published, not installed.**
+
 ## December 29: tablet 111, the "ready" text request to the shop database first, never two texts (Sofia Mac, candidate)
 
 On 110 (`9d79b477`). Written against Sofia Mac's proposal on 24ht-daily-report PR #38 (8178488680): `shop_ready_request` (the same requestId again returns the same row) and `shop_ready_state`. **The function is not live**, so 111 asks the Reader as today (404 → Reader).

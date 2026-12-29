@@ -140,6 +140,8 @@ class Direct(
     } catch (_: Exception) { downUntil = now() + DOWN_MS; null }
 
     /** 111: what became of a ready-text request: saved with a state, certainly not saved, or not known (the answer was lost). */
+    private val NOTHING_SAVED = setOf("unknown device", "waiting for approval", "not a request")
+
     sealed class Text {
         data class Saved(val state: String, val reason: String) : Text()
         object NotSaved : Text()
@@ -153,13 +155,14 @@ class Direct(
         val p = try { pass() } catch (_: Exception) { null } ?: return Text.NotSaved
         val raw = try {
             call("shop_ready_request", JSONObject().put("p_token", p).put("p_request", JSONObject().put("requestId", requestId)
-                .put("txId", txId).put("receipt", receipt).put("by", by).put("source", "sofia").put("scanId", scanId)))
+                .apply { if (txId.matches(Regex("r-[0-9a-f]{32}"))) put("txId", txId) }.put("receipt", receipt).put("by", by).put("source", "sofia").put("scanId", scanId)))
         } catch (e: Exception) {
             downUntil = now() + DOWN_MS
             return if (e.message == "HTTP 404") Text.NotSaved else Text.Lost
         }
         val r = try { JSONObject(raw) } catch (_: Exception) { return Text.Lost }
-        if (!r.optBoolean("ok", false)) return Text.NotSaved
+        // Receipts Cloud 8178576282 change 2: only these three refusals save nothing. Any other ok:false keeps the request here.
+        if (!r.optBoolean("ok", false)) return if (r.optString("error") in NOTHING_SAVED) Text.NotSaved else Text.Lost
         if (r.optString("requestId") != requestId && !r.has("same_as")) return Text.Lost       // not an answer to this request
         return Text.Saved(r.optString("state").trim().uppercase(), r.optString("reason").trim())
     }
