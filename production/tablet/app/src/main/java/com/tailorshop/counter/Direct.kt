@@ -25,7 +25,8 @@ class Direct(
     companion object {
         const val DIRECTORY_EVERY_MS = 10 * 60_000L
         const val DOWN_MS = 60_000L             // after a failed call, go straight to Google for a minute
-        const val TIMEOUT_MS = 3_000            // a finish save never waits long for the database before the Reader
+        const val TIMEOUT_MS = 3_000
+        const val STATE_EVERY_MS = 120_000L     // "still here" with the same count, as Receipts' DirectNotes            // a finish save never waits long for the database before the Reader
 
         /** shop_ready_contact reply → the txId to bind. Only exactly one live, not voided receipt binds; 2+ (or only voided
          *  rows) leave it unbound, the same rule as [Finishes.resolution]. Null = ask the Reader: no answer, or no row at all. */
@@ -220,6 +221,27 @@ class Direct(
         pass()?.let { p -> reportState(JSONObject(call("shop_report_state", JSONObject().put("p_token", p).put("p_number", Lookup.digits(number))
             .also { if (tx.isNotBlank()) it.put("p_tx", tx) }))) }
     } catch (_: Exception) { downUntil = now() + DOWN_MS; null }
+
+    /**
+     * 114 (Receipts Cloud, 24ht-daily-report PR #38 8183389578): this tablet's count of saves the shop database doesn't have yet, into
+     * shop.device_state (016, shop_device_notes), as the Receipts devices report theirs. While a device's last report says saves are
+     * waiting, the database answers carefully. Numbers only: no notes, never a name, phone or amount. Sent when the count changes, else
+     * at most every [STATE_EVERY_MS] ("still here"). False = not sent (off, not approved, no answer): asked again on the next pass.
+     */
+    @Volatile private var stateSent = -1
+    @Volatile private var stateAt = 0L
+    fun deviceState(version: String, waiting: Int): Boolean {
+        if (!on() || down()) return false
+        val n = waiting.coerceIn(0, 999_999); val t = now()
+        if (n == stateSent && t - stateAt < STATE_EVERY_MS && t >= stateAt) return false
+        val p = try { pass() } catch (_: Exception) { null } ?: return false
+        return try {
+            val r = JSONObject(call("shop_device_notes", JSONObject().put("p_token", p)
+                .put("p_state", JSONObject().put("version", version.take(20)).put("waiting", n.toString()).put("signal", "false"))
+                .put("p_notes", JSONArray())))
+            r.optBoolean("ok", false).also { if (it) { stateSent = n; stateAt = t } }
+        } catch (_: Exception) { downUntil = now() + DOWN_MS; false }
+    }
 
     private fun call(function: String, body: JSONObject): String = wire!!(function, body)
 }

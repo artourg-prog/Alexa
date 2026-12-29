@@ -33,6 +33,8 @@ object Queues {
             runCatching { picked = pickups.sync(yield) }
                 .onFailure { com.tailoring24.diagnostics.OperationTrace.mark("sofia_pickup_sync", "", "failed", 0) }
         })
+        // 114: then this tablet's count of waiting saves into the database (016), so it answers carefully while any wait here
+        runCatching { finishes.reportWaiting(BuildConfig.VERSION_NAME, pickups.waitingTaps()) }
         return progress to picked
     }
 

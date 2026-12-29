@@ -225,6 +225,13 @@ class Finishes(
         }
     }
 
+    /** 114: finishes the shop database doesn't have a final word on yet: neither its yes (019) nor Google's answer. Counted on the
+     *  careful side: one not yet saved here counts too. */
+    @Synchronized fun waitingSaves(): Int = items.count { (it.scan == "" || it.scan == "UNKNOWN") && !it.dbYes }
+
+    /** 114: tells the database how many saves wait here (finishes + [more], the Picked up taps), into shop.device_state. Network: off main. */
+    fun reportWaiting(version: String, more: Int): Boolean = reads.deviceState(version, waitingSaves() + more)
+
     /** 109: the order lists from the database, or null (then the Sheets tabs are read). Blocking: off main. */
     fun ordersFromDatabase(): Sheets.Lists? = reads.orders()
 

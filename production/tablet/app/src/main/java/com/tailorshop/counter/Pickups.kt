@@ -166,6 +166,9 @@ class Pickups(
         return save()
     }
 
+    /** 114: Picked up taps that haven't reached a server yet (not sent, not settled, not set aside by a person). */
+    @Synchronized fun waitingTaps(): Int = reqs.count { !it.sent && !it.resolved && it.status !in FINAL }
+
     /** Saves the taps; false = couldn't save (the warning is shown). */
     @Synchronized fun add(receipts: List<String>): Boolean {
         val now = System.currentTimeMillis()
