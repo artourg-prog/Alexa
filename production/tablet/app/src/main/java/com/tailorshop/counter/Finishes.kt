@@ -49,6 +49,7 @@ class Finishes(
         // "db?" = about to ask the database (saved first, so a crash mid-call counts as "db"); "db" = the database may have it,
         // asked again there only; "reader" = the database certainly didn't save it, the Reader as before.
         var smsVia: String = "",
+        var smsWhy: String = "",   // the sender's reason for the SMS state (its own field: i.reason is the scan's)
     ) {
         fun number() = shown.ifEmpty { receipt }
     }
@@ -59,7 +60,7 @@ class Finishes(
     companion object {
         val SCAN_FINAL = setOf("ADDED", "ALREADY", "REJECTED", "HELD")
         val SCAN_APPLIED = setOf("ADDED", "ALREADY")
-        val SMS_FINAL = setOf("SENT", "FAILED", "NO_PHONE", "BAD_PHONE", "AMBIGUOUS", "NOT_FOUND", "UNSURE", "REJECTED")
+        val SMS_FINAL = setOf("SENT", "FAILED", "NO_PHONE", "BAD_PHONE", "AMBIGUOUS", "NOT_FOUND", "UNSURE", "REJECTED", "HELD")   // HELD: final at both senders (a wait reads REQUESTED/QUEUED)
         /** How often one pass asks again about an entry (owner 12-27: 26645 stayed "Pending" while a pass worked through old
          *  entries for 4.5 min): a fresh one on every pass, the rest of its first day once a minute, older ones every 10 min. */
         const val FRESH_MS = 10 * 60_000L
@@ -116,13 +117,14 @@ class Finishes(
         }
         }
 
+        private fun why(i: Item) = if (i.smsWhy.isEmpty()) "" else " — " + i.smsWhy
         fun smsText(i: Item, russian: Boolean): String = if (!i.sendSms) (if (russian) "Без SMS" else "No SMS") else if (russian) when (i.sms) {
-            "SENT" -> "SMS отправлено"; "" , "REQUESTED", "QUEUED", "SENDING" -> "SMS: ждёт отправки"
-            "HELD" -> "SMS: отложено (тихие часы)"; "UNSURE" -> "SMS: не подтверждено"
+            "SENT" -> "SMS отправлено"; "" , "REQUESTED", "QUEUED", "SENDING" -> "SMS: ждёт отправки" + why(i)
+            "HELD" -> "SMS: отложено, проверить" + why(i); "UNSURE" -> "SMS: не подтверждено" + why(i)
             else -> "SMS не отправлено: ${i.sms}"
         } else when (i.sms) {
-            "SENT" -> "SMS sent"; "", "REQUESTED", "QUEUED", "SENDING" -> "SMS: waiting to send"
-            "HELD" -> "SMS: held (quiet hours)"; "UNSURE" -> "SMS: not confirmed"
+            "SENT" -> "SMS sent"; "", "REQUESTED", "QUEUED", "SENDING" -> "SMS: waiting to send" + why(i)
+            "HELD" -> "SMS: held, to check" + why(i); "UNSURE" -> "SMS: not confirmed" + why(i)
             else -> "SMS not sent: ${i.sms}"
         }
 
@@ -207,10 +209,12 @@ class Finishes(
     private fun readyText(i: Item) {
         val via = synchronized(this) { i.smsVia }
         if (via == "reader") return
+        // Asked at the Reader before 111 (a state, no route written down): it stays there, or a second sender could text it again.
+        if (via == "" && i.sms.isNotEmpty()) { synchronized(this) { i.smsVia = "reader"; save() }; return }
         if (via == "" && (!reads.on() || reads.down())) { synchronized(this) { i.smsVia = "reader"; save() }; return }
         if (via == "") synchronized(this) { i.smsVia = "db?"; save() }   // written down before the call
         when (val a = reads.readyText(i.smsId, i.expectedTx.ifEmpty { i.receiptId }, i.receipt, i.worker, i.scanId)) {
-            is Direct.Text.Saved -> synchronized(this) { i.smsVia = "db"; if (a.state.isNotEmpty()) i.sms = a.state; if (a.reason.isNotEmpty()) i.reason = a.reason }
+            is Direct.Text.Saved -> synchronized(this) { i.smsVia = "db"; if (a.state.isNotEmpty()) i.sms = a.state; i.smsWhy = a.reason }
             Direct.Text.Lost -> synchronized(this) { i.smsVia = "db" }
             Direct.Text.NotSaved -> synchronized(this) { if (via == "") { i.smsVia = "reader" } else i.smsVia = "db" }
         }
@@ -361,7 +365,7 @@ class Finishes(
                 }.getOrNull()
                 if (r != null) {
                     val st = r.optString("state", r.optString("status", ""))
-                    if (st.isNotEmpty()) synchronized(this) { i.sms = st }
+                    if (st.isNotEmpty()) synchronized(this) { i.sms = st; i.smsWhy = r.optString("reason", "") }
                 }
             }
             if (shouldYield()) continue
@@ -475,7 +479,7 @@ class Finishes(
                     optString("smsId"), optString("sms"), durable = true,
                     workday=optString("workday"),reportState=optString("reportState"),reportReason=optString("reportReason"),confirmedMs=optLong("confirmedMs",0),
                     expectedTx=optString("expectedTx"),bound=optBoolean("bound"),replyTx=optString("replyTx"),
-                    sentMs=optLong("sentMs"),appliedMs=optLong("appliedMs"),savedAt=optString("savedAt"),shown=optString("shown"),smsVia=optString("smsVia"))
+                    sentMs=optLong("sentMs"),appliedMs=optLong("appliedMs"),savedAt=optString("savedAt"),shown=optString("shown"),smsVia=optString("smsVia"),smsWhy=optString("smsWhy"))
             }
         } catch (e: Exception) {
             items.clear() // a partially parsed file must not masquerade as a complete recovered queue
@@ -487,7 +491,7 @@ class Finishes(
     private fun json(it: Item) = JSONObject().put("scanId", it.scanId).put("worker", it.worker).put("receipt", it.receipt)
         .put("scannedAt", it.scannedAt).put("createdMs", it.createdMs).put("sendSms", it.sendSms).put("scan", it.scan)
         .put("reason", it.reason).put("appliedCents", it.appliedCents).put("receiptId", it.receiptId)
-        .put("smsId", it.smsId).put("sms", it.sms).put("smsVia", it.smsVia).put("workday",it.workday).put("reportState",it.reportState)
+        .put("smsId", it.smsId).put("sms", it.sms).put("smsVia", it.smsVia).put("smsWhy", it.smsWhy).put("workday",it.workday).put("reportState",it.reportState)
         .put("reportReason",it.reportReason).put("confirmedMs",it.confirmedMs)
         .put("expectedTx",it.expectedTx).put("bound",it.bound).put("replyTx",it.replyTx)
         .put("sentMs",it.sentMs).put("appliedMs",it.appliedMs).put("savedAt",it.savedAt).put("shown",it.shown)

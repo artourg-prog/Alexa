@@ -15,6 +15,7 @@ class ReadyTextTest {
     private class Db {
         var mode = "live"                       // live | none (404) | lost (times out) | refuse (ok:false)
         var state = "QUEUED"
+        var reason = ""
         val rows = mutableMapOf<String, String>() // requestId → state: one row per id, ever
         val asks = mutableListOf<JSONObject>()
         val wire: (String, JSONObject) -> String = wire@{ fn, body ->
@@ -26,7 +27,7 @@ class ReadyTextTest {
                 "refuse" -> JSONObject().put("ok", false).put("error", "waiting for approval").toString()
                 "odd" -> JSONObject().put("ok", false).put("error", "something else").toString()
                 else -> { val id = r.getString("requestId"); val first = id !in rows; rows[id] = state
-                    JSONObject().put("ok", true).put("requestId", id).put("state", rows[id]).put("reason", "").put("first", first).toString() }
+                    JSONObject().put("ok", true).put("requestId", id).put("state", rows[id]).put("reason", reason).put("first", first).toString() }
             }
         }
     }
@@ -125,5 +126,36 @@ class ReadyTextTest {
         f.add("Andrei", "9999002", sendSms = true)!!
         f.sync()
         assertEquals(1, r.texts())
+    }
+
+    @Test fun aFinalHoldIsToCheckWithItsReasonAndAWaitIsNot() {
+        val d = dir(); val db = Db().apply { reason = "after hours: the server sends it at 8 AM" }; val r = Reader()
+        val f = finishes(d, db, r)
+        val i = f.add("Andrei", "9999002", sendSms = true)!!
+        f.sync()
+        val w = f.get(i.scanId)!!
+        assertEquals("QUEUED", w.sms)
+        assertEquals("SMS: waiting to send — after hours: the server sends it at 8 AM", Finishes.smsText(w, false))
+        assertTrue(!(w.sendSms && w.sms in Finishes.SMS_FINAL && w.sms != "SENT"))   // waiting: not a problem
+        db.state = "HELD"; db.reason = "held: the phone on this receipt is known to be wrong"; f.sync()
+        val h = f.get(i.scanId)!!
+        assertEquals("SMS: held, to check — held: the phone on this receipt is known to be wrong", Finishes.smsText(h, false))
+        assertTrue(Finishes.overviewProblem(h))                                    // shows up for a person, never disappears
+        val n = db.asks.size; f.sync(); assertEquals(n, db.asks.size)            // final: not asked again
+        assertEquals("", h.reason)                                                 // the scan's reason is its own
+        assertEquals(0, r.texts())
+    }
+
+    @Test fun aRequestAlreadyAtTheReaderBefore111StaysThere() {
+        val d = dir(); val db = Db(); val r = Reader()
+        val i = finishes(d, db, r).add("Andrei", "9999002", sendSms = true)!!
+        // saved by 110: asked at the Reader (a state), no route written down
+        val file = d.walkTopDown().first { it.isFile && it.readText().contains(i.scanId) }
+        file.writeText(file.readText().replace("\"sms\":\"\"", "\"sms\":\"REQUESTED\"").replace("\"smsVia\":\"\"", "\"smsVia\":\"\""))
+        val f = finishes(d, db, r)
+        assertEquals("REQUESTED", f.get(i.scanId)!!.sms)
+        f.sync()
+        assertEquals(0, db.asks.size)                                              // never a second sender for it
+        assertEquals("reader", f.get(i.scanId)!!.smsVia)
     }
 }

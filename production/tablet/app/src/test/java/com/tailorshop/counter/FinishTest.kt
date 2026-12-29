@@ -169,7 +169,7 @@ class FinishTest {
         assertEquals("Held for owner review", Finishes.scanText(base.copy(scan = "HELD"), false))
         assertEquals("On Andrei's tablet report; saving…", Finishes.scanText(base.copy(scan = "ALREADY"), false))
         assertEquals("Не сохранено: unknown worker", Finishes.scanText(base.copy(scan = "REJECTED", reason = "unknown worker"), true))
-        assertEquals("SMS: held (quiet hours)", Finishes.smsText(base.copy(sendSms = true, sms = "HELD"), false))
+        assertEquals("SMS: held, to check", Finishes.smsText(base.copy(sendSms = true, sms = "HELD"), false))   // HELD is final at both senders: a person checks it
         assertEquals("SMS: not confirmed", Finishes.smsText(base.copy(sendSms = true, sms = "UNSURE"), false))
     }
 }
