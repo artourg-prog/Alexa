@@ -1,5 +1,35 @@
 # Sofia Android (historical repository name Alexa) — status
 
+## December 29: tablet 110, app updates from the shop database's storage first, Drive when it can't (Sofia Mac, candidate)
+
+On 109 (`9babd214`, installed). This is the app side of the update call in 24ht-daily-report PR #38 (8178273284 + 8178368099). **The function is not live yet**, so 110 behaves like 109 (the database answers 404, and Sofia goes to Drive).
+
+**How it works (`StorageBuilds`)**
+- **Ask:** POST `{base}/functions/v1/app-builds` `{p_token, app: "sofia", channel: "samsung" | "phone", installed}`, using 106's device pass.
+- **Drive as today** when any of these:
+  - 404 (no function), `none`, not newer, not approved, or no answer;
+  - an answer for another channel;
+  - pieces and links that don't match;
+  - a link not under `{base}/storage/`;
+  - no size or SHA-256.
+- **A link that ran out** (400/401/403/404) is asked for again, up to 3 times. The download goes on at the piece it was at, but only for the very same build (same versionCode and SHA-256). If the newest build changed in between, it stops and never joins pieces of two builds.
+- **Checks:** each piece's SHA-256 when the answer gives it, then the whole file's size and SHA-256. A failed or half download is deleted.
+- **Before install:** the file then goes through the **same** checks as Drive's: size, SHA-256, same app, higher number, same signing key. These checks were moved into `Updater.verifyAndInstall`, so both paths share them; the Drive path is otherwise unchanged.
+- **Availability:** `peekUpdate` (the "update available" check) asks the database first too.
+
+**Tests:** 316/316. The 9 new ones in `StorageBuildsTest` use a made-up server:
+- a whole build;
+- an expired link, picked up again at its piece;
+- a missing piece;
+- a wrong piece / whole SHA;
+- a newer build halfway;
+- another channel;
+- no function / none / not newer / not approved;
+- a link outside storage;
+- no answer.
+
+**Not published, not installed.**
+
 ## December 29: tablet 109, order lists and report state from the database first (Sofia Mac, candidate)
 
 On 108 (`6a331c07`). Uses Daily Report's 029 (`shop_sofia_orders`, `shop_report_state`), live since 12-29.

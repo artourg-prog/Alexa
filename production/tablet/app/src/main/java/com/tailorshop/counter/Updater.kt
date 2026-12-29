@@ -84,6 +84,7 @@ object Updater {
 
     /** Read only the channel manifest; no APK download, install, or business action. */
     fun peekUpdate(ctx: Context): com.tailoring24.updates.UpdateAvailability.Offer? {
+        storage(ctx)?.offer(installedVersion(ctx))?.let { return com.tailoring24.updates.UpdateAvailability.Offer(it.getLong("versionCode"), it.optString("versionName")) }
         val tablet = TabletBars.applies(android.os.Build.MODEL)
         val folder = if (tablet) tabletFolderId(ctx) else folderId(ctx)
         val keyFile = File(ctx.filesDir, if (tablet) "update-key.json" else "sheet-key.json")
@@ -102,6 +103,13 @@ object Updater {
     fun checkAndInstall(ctx: Context, onProgress:(String)->Unit = {}): String {
         fun progress(message:String) { done(message);onProgress(message) }
         progress("Checking for update…")
+        // The shop database's storage first; Drive (below, unchanged) when it can't give a whole, checked file.
+        storage(ctx)?.let { st ->
+            val file = File(ctx.cacheDir, "update.apk")
+            st.download(installedVersion(ctx), file) { p -> progress("Downloading update · $p%") }
+                ?.let { m -> return verifyAndInstall(ctx, file, m, m.getLong("versionCode"), ::progress) }
+            Log.d(TAG, "update: storage not used (${st.lastReason}); Drive")
+        }
         val tablet = TabletBars.applies(android.os.Build.MODEL)
         val folder = step("update channel setting") { if (tablet) tabletFolderId(ctx) else folderId(ctx) }
         val keyFile = File(ctx.filesDir, if (tablet) "update-key.json" else "sheet-key.json")
@@ -128,7 +136,13 @@ object Updater {
                 progress("Downloading v${m.optString("versionName")} · $percent%")
             }
         } }
+        return verifyAndInstall(ctx, apk, m, code, ::progress)
+    }
+
+    /** The checks before an install, the same for Drive and the database's storage: size, SHA-256, same app, higher number, same key. */
+    private fun verifyAndInstall(ctx: Context, apk: File, m: JSONObject, code: Long, progress: (String) -> Unit): String {
         progress("Verifying downloaded update…")
+        if (code <= installedVersion(ctx)) return done("Up to date (v${versionName(ctx)})")
         if (apk.length() != m.getLong("size") || step("verifying") { sha256(apk) } != m.getString("sha256"))
             return done("Update failed: file damaged")
         val pm = ctx.packageManager
@@ -144,6 +158,9 @@ object Updater {
         step("installing") { install(ctx, apk) }
         return done("Installing v${m.optString("versionName")}…")
     }
+
+    /** The database's storage for updates, or null when this build has no database address. */
+    private fun storage(ctx: Context): StorageBuilds? = DirectScan.storageBuilds(ctx, if (TabletBars.applies(android.os.Build.MODEL)) "samsung" else "phone")
 
     /** Private service configuration travels through the same authenticated read-only channel. */
     fun intentConfig(ctx:Context):JSONObject? {

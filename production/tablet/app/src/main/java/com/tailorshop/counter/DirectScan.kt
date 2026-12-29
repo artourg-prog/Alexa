@@ -78,6 +78,31 @@ class DirectScan(
             Direct(ctx.applicationContext.filesDir, wire = { f, b -> post(f, b, if (f == "shop_sofia_orders") 8_000 else Direct.TIMEOUT_MS) }, pass = { d.approvedPass() })
         }
 
+        /** App updates from the database's storage (StorageBuilds): same device and pass. Null when this build has no address. */
+        fun storageBuilds(ctx: Context, channel: String): StorageBuilds? = if (!on()) null else {
+            val d = shared(ctx)
+            StorageBuilds(BuildConfig.DIRECT_URL.trimEnd('/'), channel, { runCatching { d.approvedPass() }.getOrNull() }, ::fetch)
+        }
+
+        /** POST (JSON body, to the function, with the public key) or GET (a storage link). Redirects are never followed. */
+        private fun fetch(url: String, body: JSONObject?): Pair<Int, ByteArray> {
+            val c = URL(url).openConnection() as HttpURLConnection
+            try {
+                c.instanceFollowRedirects = false
+                c.connectTimeout = 8_000; c.readTimeout = 30_000
+                if (body != null) {
+                    c.requestMethod = "POST"; c.doOutput = true
+                    c.setRequestProperty("Content-Type", "application/json")
+                    c.setRequestProperty("apikey", BuildConfig.DIRECT_PUBLIC_KEY)
+                    c.setRequestProperty("Authorization", "Bearer " + BuildConfig.DIRECT_PUBLIC_KEY)
+                    c.outputStream.use { it.write(body.toString().toByteArray()) }
+                }
+                val code = c.responseCode
+                val bytes = if (code == 200) c.inputStream.use { it.readBytes() } else ByteArray(0)
+                return code to bytes
+            } finally { c.disconnect() }
+        }
+
         /** The one the app uses: its own thread, so Google's request is never behind it. Null when off. */
         fun start(ctx: Context): ((Finishes.Item, String) -> Unit)? {
             if (!on()) return null
