@@ -1,5 +1,24 @@
 # Sofia Android (historical repository name Alexa) — status
 
+## December 29: tablet 111, the "ready" text request to the shop database first, never two texts (Sofia Mac, candidate)
+
+On 110 (`9d79b477`). Written against Sofia Mac's proposal on 24ht-daily-report PR #38 (8178488680): `shop_ready_request` (the same requestId again returns the same row) and `shop_ready_state`. **The function is not live**, so 111 asks the Reader as today (404 → Reader).
+
+- **Route kept with each finish entry (`smsVia`)**, so a restart doesn't change it.
+  - `"db?"` is written **before** the call, so a crash mid-call counts as "the database may have it".
+  - **Reader** only when the database certainly didn't save it: no address in the build, the database skipped for a minute, 404, not approved, or `ok: false` on the very first ask.
+  - **A timeout or lost answer keeps it with the database:** the same requestId is asked again there and never at the Reader, even if a later ask gets a 404.
+- **States** are the words Sofia already shows: QUEUED / SENDING / HELD wait; SENT, UNSURE, FAILED, NO_PHONE, BAD_PHONE, NOT_FOUND, AMBIGUOUS, REJECTED are final and never asked again.
+- **Tests:** 322/322. The 6 new ones (`ReadyTextTest`, made-up database, fake Reader, no text sent):
+  - database takes it, Reader never asked, one row;
+  - no function → Reader, and the request stays there after the function arrives;
+  - lost answer stays with the database, also after a later 404;
+  - restart mid-call;
+  - refusal → Reader;
+  - no database in the build → Reader.
+
+**Not published, not installed.**
+
 ## December 29: tablet 110, app updates from the shop database's storage first, Drive when it can't (Sofia Mac, candidate)
 
 On 109 (`9babd214`, installed). This is the app side of the update call in 24ht-daily-report PR #38 (8178273284 + 8178368099). **The function is not live yet**, so 110 behaves like 109 (the database answers 404, and Sofia goes to Drive).

@@ -139,6 +139,31 @@ class Direct(
         }
     } catch (_: Exception) { downUntil = now() + DOWN_MS; null }
 
+    /** 111: what became of a ready-text request: saved with a state, certainly not saved, or not known (the answer was lost). */
+    sealed class Text {
+        data class Saved(val state: String, val reason: String) : Text()
+        object NotSaved : Text()
+        object Lost : Text()
+    }
+
+    /** Asks the database for the ready text (shop_ready_request; the same id again returns its current state, never a second
+     *  text). 404 (no function), not approved or `ok: false` = [Text.NotSaved]; any other failure = [Text.Lost]. */
+    fun readyText(requestId: String, txId: String, receipt: String, by: String, scanId: String): Text {
+        if (!on()) return Text.NotSaved
+        val p = try { pass() } catch (_: Exception) { null } ?: return Text.NotSaved
+        val raw = try {
+            call("shop_ready_request", JSONObject().put("p_token", p).put("p_request", JSONObject().put("requestId", requestId)
+                .put("txId", txId).put("receipt", receipt).put("by", by).put("source", "sofia").put("scanId", scanId)))
+        } catch (e: Exception) {
+            downUntil = now() + DOWN_MS
+            return if (e.message == "HTTP 404") Text.NotSaved else Text.Lost
+        }
+        val r = try { JSONObject(raw) } catch (_: Exception) { return Text.Lost }
+        if (!r.optBoolean("ok", false)) return Text.NotSaved
+        if (r.optString("requestId") != requestId && !r.has("same_as")) return Text.Lost       // not an answer to this request
+        return Text.Saved(r.optString("state").trim().uppercase(), r.optString("reason").trim())
+    }
+
     /** Which saved reports hold this receipt, in the Reader's answer shape, or null (then the Reader is asked). */
     fun reportState(number: String, tx: String = ""): JSONObject? = if (down() || !on()) null else try {
         pass()?.let { p -> reportState(JSONObject(call("shop_report_state", JSONObject().put("p_token", p).put("p_number", Lookup.digits(number))

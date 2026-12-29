@@ -45,6 +45,10 @@ class Finishes(
         var sentMs: Long = 0, var appliedMs: Long = 0, var savedAt: String = "",
         // The recorded spelling when it isn't the plain number (26-490). For the screen only: [receipt] is what is compared and sent.
         var shown: String = "",
+        // 111: where the ready-text request went, so a lost answer never leads to a second text. "" = not asked yet;
+        // "db?" = about to ask the database (saved first, so a crash mid-call counts as "db"); "db" = the database may have it,
+        // asked again there only; "reader" = the database certainly didn't save it, the Reader as before.
+        var smsVia: String = "",
     ) {
         fun number() = shown.ifEmpty { receipt }
     }
@@ -195,6 +199,23 @@ class Finishes(
     /** Asks the database for the workers list (at most every 10 minutes). Blocking: off main. */
     fun refreshDirectory() = reads.refreshDirectory()
 
+    /**
+     * 111: the ready-text request to the database first (proposal PR #38 8178488680). The Reader only when the database certainly
+     * didn't save it (no function, or a refusal before any database call for this request). Once the database may have it, it
+     * stays there: the same request id is asked again, never at the Reader, so a lost answer can't lead to two texts.
+     */
+    private fun readyText(i: Item) {
+        val via = synchronized(this) { i.smsVia }
+        if (via == "reader") return
+        if (via == "" && (!reads.on() || reads.down())) { synchronized(this) { i.smsVia = "reader"; save() }; return }
+        if (via == "") synchronized(this) { i.smsVia = "db?"; save() }   // written down before the call
+        when (val a = reads.readyText(i.smsId, i.expectedTx.ifEmpty { i.receiptId }, i.receipt, i.worker, i.scanId)) {
+            is Direct.Text.Saved -> synchronized(this) { i.smsVia = "db"; if (a.state.isNotEmpty()) i.sms = a.state; if (a.reason.isNotEmpty()) i.reason = a.reason }
+            Direct.Text.Lost -> synchronized(this) { i.smsVia = "db" }
+            Direct.Text.NotSaved -> synchronized(this) { if (via == "") { i.smsVia = "reader" } else i.smsVia = "db" }
+        }
+    }
+
     /** 109: the order lists from the database, or null (then the Sheets tabs are read). Blocking: off main. */
     fun ordersFromDatabase(): Sheets.Lists? = reads.orders()
 
@@ -332,7 +353,8 @@ class Finishes(
                             if(i.expectedTx.isNotEmpty())it.put("txId",i.expectedTx) }
                 } else null
             }
-            if(smsRequest!=null) {
+            if(smsRequest!=null) readyText(i)
+            if(smsRequest!=null && i.smsVia=="reader") {
                 // A lost SMS response leaves the same durable request eligible for retry.
                 val r = runCatching {
                     post(url, JSONObject().put("secret", secret).put("mode", "pickup").put("request", smsRequest))
@@ -453,7 +475,7 @@ class Finishes(
                     optString("smsId"), optString("sms"), durable = true,
                     workday=optString("workday"),reportState=optString("reportState"),reportReason=optString("reportReason"),confirmedMs=optLong("confirmedMs",0),
                     expectedTx=optString("expectedTx"),bound=optBoolean("bound"),replyTx=optString("replyTx"),
-                    sentMs=optLong("sentMs"),appliedMs=optLong("appliedMs"),savedAt=optString("savedAt"),shown=optString("shown"))
+                    sentMs=optLong("sentMs"),appliedMs=optLong("appliedMs"),savedAt=optString("savedAt"),shown=optString("shown"),smsVia=optString("smsVia"))
             }
         } catch (e: Exception) {
             items.clear() // a partially parsed file must not masquerade as a complete recovered queue
@@ -465,7 +487,7 @@ class Finishes(
     private fun json(it: Item) = JSONObject().put("scanId", it.scanId).put("worker", it.worker).put("receipt", it.receipt)
         .put("scannedAt", it.scannedAt).put("createdMs", it.createdMs).put("sendSms", it.sendSms).put("scan", it.scan)
         .put("reason", it.reason).put("appliedCents", it.appliedCents).put("receiptId", it.receiptId)
-        .put("smsId", it.smsId).put("sms", it.sms).put("workday",it.workday).put("reportState",it.reportState)
+        .put("smsId", it.smsId).put("sms", it.sms).put("smsVia", it.smsVia).put("workday",it.workday).put("reportState",it.reportState)
         .put("reportReason",it.reportReason).put("confirmedMs",it.confirmedMs)
         .put("expectedTx",it.expectedTx).put("bound",it.bound).put("replyTx",it.replyTx)
         .put("sentMs",it.sentMs).put("appliedMs",it.appliedMs).put("savedAt",it.savedAt).put("shown",it.shown)
