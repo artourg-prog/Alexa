@@ -48,7 +48,7 @@ object Wake {
             Log.d("TailorCounter", "wake fired, full screen allowed=${android.os.Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent()}")
             nm.notify(NOTE_ID, Notification.Builder(ctx, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                .setContentTitle("Tailor Counter").setContentText("Opening the counter screen")
+                .setContentTitle("Sofia").setContentText("Opening the counter screen")
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setContentIntent(pi).setFullScreenIntent(pi, true).setAutoCancel(true).build())
         }
