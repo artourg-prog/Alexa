@@ -1,5 +1,27 @@
 # Sofia Android (historical repository name Alexa) — status
 
+## December 29: tablet 107, receipt lookup and workers list from the new database first (Sofia Mac, candidate, not released)
+
+Task supabase-clean-cutover. Branch `sofia-mac/tablet-107-supabase-lookup`. Base: `2f16199`, tablet 106, the build installed on the SM-T820 (APK byte-identical to the 12-27 20:18 debug build of that commit).
+
+**What changed**
+- **Receipt lookup.** Before a finish scan is saved, the receipt behind a number comes from the database (`shop_ready_contact`).
+  - It binds only when exactly one live, not-voided receipt has that number.
+  - Two or more live receipts, or only voided ones, leave the scan unbound, the same rule as `findReceipt`.
+  - **No row at all → the Reader decides** (review 8177486688). MASTER still holds paper / photo receipts and October rows the database doesn't.
+- **Workers list.** The Approved Workers names come from the database's last whole list (`shop_directory`). Cached across restarts, refreshed at most every 10 minutes on its own thread, never in front of a Find. A half or empty list never replaces a good one.
+- **Google stays the fallback.** When the database is off, the device isn't approved, or the database doesn't answer, Sofia does what 106 does. The lookup waits at most 3 s, and a failed call skips the database for a minute.
+- **One device, one approval.** 106's `DirectScan` pass, approval and address (local.properties `direct.*`, never in git) are shared by the scans and the reads (`DirectScan.approvedPass`, `DirectScan.reads`).
+- **Nothing new written.** Nothing here writes a receipt, a scan or a text; 106's scan copy to the database is unchanged.
+
+**Tests:** 301/301 JVM tests (106's 294 + `DirectTest` 7).
+
+**Artifact:** debug build like 106, signed with the shop debug certificate `d7ec11ce…5846a8`. 160,725,882 B, SHA-256 `c9d5c2d8f039bb9fca3b4d6e5a755bdbded9285430fbd99596fa71550615588e`. Same file list as 106.
+
+**Rollback:** the installed 106 APK, SHA-256 `d8b520e3…ca1ed`. 107 → 106 is a downgrade and would need an uninstall, so a real rollback is 106's source re-numbered 108.
+
+**Not done:** not installed, not tried against the live database.
+
 ## December 13 — reviewed synchronization correction, tablet 104
 
 Accepted the existing Sofia Mac corrective patch at 6f9f6a7. Tablet versionCode/versionName are now 104/104. All 285 JVM tests pass with zero failures, errors or skips; debug and release assemblies pass. The locally prepared Samsung APK retains the installed debug build variant and original signing certificate. The older 103 artifact is retained locally as the rollback source. Phone, Z5 and the separate payment candidate remain untouched. No Drive upload or manifest change. Installation and live latency acceptance are not yet claimed by this checkpoint.
