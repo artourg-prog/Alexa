@@ -75,7 +75,7 @@ class DirectScan(
         /** The receipt lookup and workers list (107): same device and pass, short timeouts. Off (Google only) when no address. */
         fun reads(ctx: Context): Direct = if (!on()) Direct(ctx.applicationContext.filesDir) else {
             val d = shared(ctx)
-            Direct(ctx.applicationContext.filesDir, wire = { f, b -> post(f, b, Direct.TIMEOUT_MS) }, pass = { d.approvedPass() })
+            Direct(ctx.applicationContext.filesDir, wire = { f, b -> post(f, b, if (f == "shop_sofia_orders") 8_000 else Direct.TIMEOUT_MS) }, pass = { d.approvedPass() })
         }
 
         /** The one the app uses: its own thread, so Google's request is never behind it. Null when off. */

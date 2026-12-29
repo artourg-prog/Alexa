@@ -195,6 +195,9 @@ class Finishes(
     /** Asks the database for the workers list (at most every 10 minutes). Blocking: off main. */
     fun refreshDirectory() = reads.refreshDirectory()
 
+    /** 109: the order lists from the database, or null (then the Sheets tabs are read). Blocking: off main. */
+    fun ordersFromDatabase(): Sheets.Lists? = reads.orders()
+
     private fun configWorkers(): List<String> = try {
         workerNames((ConnectionSetup.section(dir, "finish") ?: JSONObject(configFile.readText())))
     } catch (_: Exception) { emptyList() }
@@ -344,7 +347,8 @@ class Finishes(
                 if(!ReportConfirmation.validDay(i.workday)) {
                     synchronized(this) { i.reportState="UNCONFIRMED";i.reportReason="Waiting for the Reader's work date" }
                 } else {
-                    val r=post(url,JSONObject().put("secret",secret).put("mode","receiptReportStatus").put("number",i.receipt)
+                    val r=reads.reportState(i.receipt,i.expectedTx)   // 109: the database first, the Reader when it can't say
+                        ?: post(url,JSONObject().put("secret",secret).put("mode","receiptReportStatus").put("number",i.receipt)
                         .also { if(i.expectedTx.isNotEmpty())it.put("receiptId",i.expectedTx) })
                     synchronized(this) {
                         val record=ReportConfirmation.match(r,i.workday,i.worker,i.expectedTx)
@@ -433,6 +437,7 @@ class Finishes(
 
     /** Separate read-only endpoint; does not add/change a scan or request SMS. */
     fun reportStatus(number: String): JSONObject {
+        reads.reportState(number)?.let { return it }   // 109: the database first, the Reader when it can't say
         val cfg = (ConnectionSetup.section(dir, "finish") ?: JSONObject(configFile.readText()))
         return post(cfg.getString("url"), JSONObject().put("secret", cfg.getString("secret"))
             .put("mode", "receiptReportStatus").put("number", number))

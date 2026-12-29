@@ -424,7 +424,8 @@ object Lookup {
             val d = digits(o.phone)
             when (query) {
                 is Query.Last4 -> d.length >= 4 && d.takeLast(4) == query.digits
-                is Query.FullPhone -> d.length >= 7 && d.takeLast(7) == query.digits.takeLast(7)
+                // 109: the database gives only the last 4 digits; a full number then matches on those 4
+                is Query.FullPhone -> d.length >= 7 && d.takeLast(7) == query.digits.takeLast(7) || d.length == 4 && d == query.digits.takeLast(4)
                 is Query.Receipt -> digits(o.receipt) == query.number
                 is Query.Name -> nameMatches(query.words, o.customer)
             }
@@ -499,7 +500,8 @@ object Lookup {
     fun prettyPhone(raw: String): String {
         val d = digits(raw)
         val ten = if (d.length == 11 && d.startsWith("1")) d.drop(1) else d
-        return if (ten.length == 10) "(${ten.substring(0, 3)}) ${ten.substring(3, 6)}-${ten.substring(6)}" else raw.trim()
+        return if (ten.length == 10) "(${ten.substring(0, 3)}) ${ten.substring(3, 6)}-${ten.substring(6)}"
+            else if (d.length == 4 && raw.trim() == d) "…$d" else raw.trim()   // 109: only the last 4 digits are known
     }
 
     /** "10/10/26" or "10-10-2026" -> 20261010; anything else -> 0. */

@@ -95,7 +95,7 @@ class TouchActivity : Activity() {
         super.onCreate(state)
         finishes = Queues.finishes(this); pickups = Queues.pickups(this); findLog = Queues.findLog(this)
         sheets = Sheets(orderKey()); cache = OrderCache(filesDir)
-        lists = ListReads(sheets::readAll, cache::save)
+        lists = ListReads({ finishes.ordersFromDatabase() ?: sheets.readAll() }, cache::save) // 109: the database first, Google when it can't say
         cache.load()?.let { snapshot -> runCatching { lists.restore(snapshot.rows, snapshot.at, snapshot.asOf) } }
         web = WebView(this)
         web.settings.apply {

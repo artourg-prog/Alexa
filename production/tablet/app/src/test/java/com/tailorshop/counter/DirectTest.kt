@@ -17,6 +17,19 @@ class DirectTest {
     private var down = false
     private var contact = JSONObject().put("ok", true).put("receipts", JSONArray())
     private var directory = JSONObject().put("ok", false).put("error", "no list")
+    private var sentSnap: String? = null
+    private var snapNow = "O1"
+    private var asOf = 1798588800000L // 2026-12-30 00:00 UTC = Dec 29 4:00 PM shop time
+    private fun order(n: String, state: String, phone4: String = "4321", tailor: String = "", collected: Long? = null) = JSONObject()
+        .put("tx_id", "r-$n").put("number", n).put("date", "12/20/26").put("tailor", tailor).put("work", "hem").put("state", state)
+        .put("customer", "Test $n").put("phone_last4", phone4).put("account", "").put("promised", "2026-12-30 17:00").put("payment", "Due")
+        .put("total_cents", 2550).put("day_only", false).put("collected_at", collected ?: JSONObject.NULL)
+    private var ordersReply = JSONObject().put("ok", true).put("snap", "O1").put("as_of", asOf).put("orders", JSONArray()
+        .put(order("9999001", "NOT_READY")).put(order("9999002", "READY", tailor = "Anna"))
+        .put(order("9999003", "COLLECTED", collected = asOf - 3_600_000L)).put(JSONObject().put("tx_id", "r-del").put("number", "9999004").put("state", "DELETED")))
+    private var report = JSONObject().put("ok", true).put("number", "9999002").put("several", false).put("records", JSONArray()
+        .put(JSONObject().put("date", "2026-12-28").put("worker", "Anna").put("receiptId", "r-9999002").put("savedAt", "2026-12-28T20:00:00Z")))
+    private var reportTx = ""
 
     private fun db() = Direct(dir, wire = { fn, body ->
         calls += fn
@@ -25,6 +38,10 @@ class DirectTest {
         when (fn) {
             "shop_ready_contact" -> contact.toString()
             "shop_directory" -> directory.toString()
+            "shop_sofia_orders" -> { sentSnap = if (body.has("p_if_snap")) body.getString("p_if_snap") else null
+                if (sentSnap != null && sentSnap == snapNow) JSONObject().put("ok", true).put("unchanged", true).put("snap", snapNow).put("as_of", asOf).toString()
+                else ordersReply.toString() }
+            "shop_report_state" -> { reportTx = if (body.has("p_tx")) body.getString("p_tx") else ""; report.toString() }
             else -> error(fn)
         }
     }, pass = { approved }, now = { clock })
@@ -116,5 +133,63 @@ class DirectTest {
         directory = JSONObject().put("ok", true).put("workers", JSONArray().put("Db Worker")).put("accounts", JSONArray())
         f.refreshDirectory()
         assertEquals(listOf("Db Worker"), f.workers())
+    }
+
+    @Test fun ordersBecomeTheSameTabsGoogleGave() {
+        val l = db().orders()!!
+        val orders = Lookup.parseOrders(l.rows)
+        assertEquals(listOf("9999001", "9999002"), orders.map { it.receipt })          // picked up and deleted are not in All Receipts
+        assertEquals(listOf(false, true), orders.map { it.ready })
+        assertEquals("$25.50", orders[0].due)
+        assertEquals("r-9999002", orders[1].txn)
+        val index = OrderIndex.parse(l.index!!)
+        assertEquals(listOf("9999001", "9999002", "9999003"), index.map { it.receipt })  // deleted is on neither
+        assertEquals(OrderIndex.State.COLLECTED, index[2].state)
+        assertEquals("2026-12-29 15:00", index[2].collectedAt)
+        assertEquals(3, OrderIndex.find("4321", index).size)
+        assertEquals(2, Lookup.find(Query.Last4("4321"), orders).size)
+        assertEquals("…4321", Lookup.find(Query.Last4("4321"), orders)[0].phone)
+        val age = ListAge.of(l.sync, java.time.ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(asOf + 60_000), java.time.ZoneId.of("America/Los_Angeles")))
+        assertEquals(ListAge.Level.CURRENT, age.level)
+    }
+
+    @Test fun anUnchangedListIsNotSentAgain() {
+        val d = db()
+        val first = d.orders()!!
+        assertNull(sentSnap)
+        val again = d.orders()!!
+        assertEquals("O1", sentSnap)
+        assertEquals(first.rows, again.rows)
+        assertEquals(first.index, again.index)
+    }
+
+    @Test fun noWholeListMeansGoogle() {
+        ordersReply = JSONObject().put("ok", false).put("error", "no copy")
+        assertNull(db().orders())
+        approved = null
+        assertNull(db().orders())
+        approved = "a".repeat(64); down = true
+        val d = db()
+        assertNull(d.orders())
+        down = false
+        assertNull(d.orders())                                                       // skipped for a minute after a failure
+    }
+
+    @Test fun reportStateHasTheReadersShapeAndTheReaderStaysTheFallback() {
+        val r = db().reportState("9999002", "r-9999002")!!
+        assertEquals("r-9999002", reportTx)
+        assertEquals("savedReports", r.getString("source"))
+        assertEquals("In saved reports: Anna, 2026-12-28.", ReportStatus.reply(ReportStatus.Request("9999002", null), r, false))
+        val log = mutableListOf<String>()
+        report = JSONObject().put("ok", false).put("error", "no copy")
+        val f = readerFinishes(db(), log = log)
+        f.reportStatus("9999002")
+        assertEquals(listOf("receiptReportStatus"), log)
+    }
+
+    @Test fun aFullNumberFindsAnOrderKnownByItsLastFourDigits() {
+        val orders = Lookup.parseOrders(db().orders()!!.rows)
+        assertEquals(2, Lookup.find(Query.FullPhone("7025554321"), orders).size)
+        assertEquals(0, Lookup.find(Query.FullPhone("7025551234"), orders).size)
     }
 }

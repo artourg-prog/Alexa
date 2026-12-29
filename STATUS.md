@@ -1,5 +1,33 @@
 # Sofia Android (historical repository name Alexa) — status
 
+## December 29: tablet 109, order lists and report state from the database first (Sofia Mac, candidate)
+
+On 108 (`6a331c07`). Uses Daily Report's 029 (`shop_sofia_orders`, `shop_report_state`), live since 12-29.
+
+**Order lists.** Find, a reopened row and Picked up read `shop_sofia_orders` first. If it can't give a whole list (off, not approved, "no copy", no answer within 8 s), they read the three Sheets tabs as before, and a failed call skips the database for a minute.
+- The reply is turned into the same three tabs, so Find, the copy on the device and the list's age work unchanged:
+  - **All Receipts** = not picked up;
+  - **Order Index** = those plus picked up in the last 14 days;
+  - **Sync Status** = the database's "as of", when it last copied MASTER.
+- A deleted order is on neither, as when Google drops it.
+- An unchanged list is not sent again (`p_if_snap`).
+
+**Phone: only the last 4 digits** come from the database.
+- A card shows "…1234".
+- Finding by the last 4 works as before.
+- A full number said out loud matches on its last 4 when that's all that is known, so the screen shows every order with those 4 digits; the name tells them apart.
+- The copy kept on the device holds only the last 4 digits from now on.
+
+**Report state.** The finish entry's "in a saved report?" check and the voice question read `shop_report_state` first, in the Reader's answer shape (`source: savedReports` added). When the database can't say, the Reader is asked.
+
+**Not changed.** The "ready" text stays with the Reader until Daily Report moves its claim to `shop_message`. Nothing here writes to the database.
+
+**Tests:** 306/306 (+5: tabs from the database, unchanged list, no whole list → Google, report shape and Reader fallback, full number on last 4).
+
+**Artifact:** debug, cert `d7ec11ce…5846a8`, 160,725,884 B, SHA-256 `54fa28de91135872da90c659eb3d0fed377e4f51e4b3534cac884856bd0ccf31`.
+
+**Not installed.** Rollback: the installed build.
+
 ## December 29: tablet 108, the workers list without waiting for a Find (Sofia Mac, candidate)
 
 **107 is installed** on the SM-T820, in place over 106.

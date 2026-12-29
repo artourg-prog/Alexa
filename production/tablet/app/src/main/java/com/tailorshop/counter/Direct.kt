@@ -3,10 +3,15 @@ package com.tailorshop.counter
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
-// The shop's new database (Supabase), read only, for the two things Sofia asked Google for that it can already answer:
+// The shop's new database (Supabase), read only, for what Sofia asked Google for that it can already answer:
 //   - which live receipt a number means, before a finish scan is saved (shop_ready_contact; was Reader findReceipt);
-//   - the Approved Workers names (shop_directory; was the list in finish-config.json).
+//   - the Approved Workers names (shop_directory; was the list in finish-config.json);
+//   - the order lists for Find, a reopened row and Picked up (shop_sofia_orders; was the three Sheets tabs), 109;
+//   - which saved reports hold a receipt (shop_report_state; was Reader receiptReportStatus), 109.
 // Google stays the fallback: when the database is off, not approved yet, or doesn't answer, Sofia does exactly what it did
 // before. Nothing here writes a receipt, a scan or a text.
 //
@@ -41,6 +46,49 @@ class Direct(
             val w = reply.optJSONArray("workers") ?: return null
             val names = (0 until w.length()).map { w.optString(it).trim() }.filter { it.isNotEmpty() }.distinct()
             return names.ifEmpty { null }
+        }
+
+        private val SHOP = ZoneId.of("America/Los_Angeles")
+        private val MINUTE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+        private val DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+        private fun shopTime(ms: Long, dayOnly: Boolean = false) = Instant.ofEpochMilli(ms).atZone(SHOP).format(if (dayOnly) DAY else MINUTE)
+        private fun dollars(cents: Long) = "$" + (cents / 100) + "." + (cents % 100).toString().padStart(2, '0')
+
+        val ORDER_HEADER = listOf("Receipt #", "Customer", "Phone", "Date", "M.T.", "Payment Type", "Total", "Account", "Description", "Txn")
+        val INDEX_HEADER = listOf("Receipt #", "Phone", "Customer", "Status", "Promised", "Collected At", "Updated At")
+
+        /**
+         * shop_sofia_orders reply → the same three tabs Sofia read from Google, so Find, the copy on the device and the list's
+         * age work unchanged. All Receipts = not picked up (NOT_READY / READY); Order Index = those plus picked up in the last
+         * 14 days; Sync Status = the database's own "as of" (when it last copied MASTER). A deleted order is on neither, as when
+         * Google drops it. The phone is only its last 4 digits. Null when the database has no whole list.
+         */
+        fun lists(reply: JSONObject, orders: JSONArray): Sheets.Lists? {
+            if (!reply.optBoolean("ok", false)) return null
+            val asOf = reply.optLong("as_of", 0L).takeIf { it > 0 } ?: return null
+            val updated = shopTime(asOf)
+            val all = mutableListOf(ORDER_HEADER); val index = mutableListOf(INDEX_HEADER)
+            for (k in 0 until orders.length()) {
+                val o = orders.optJSONObject(k) ?: continue
+                val state = o.optString("state"); val number = o.optString("number").trim()
+                if (number.isEmpty() || state !in setOf("NOT_READY", "READY", "COLLECTED")) continue
+                fun t(f: String) = if (o.isNull(f)) "" else o.optString(f).trim()
+                val cents = if (o.isNull("total_cents")) -1L else o.optLong("total_cents", -1L)
+                if (state != "COLLECTED") all += listOf(number, t("customer"), t("phone_last4"), t("date"), t("tailor"), t("payment"),
+                    if (cents >= 0) dollars(cents) else "", t("account"), t("work"), t("tx_id"))
+                val collected = if (o.isNull("collected_at")) 0L else o.optLong("collected_at", 0L)
+                index += listOf(number, t("phone_last4"), t("customer"), state, t("promised"),
+                    if (collected > 0) shopTime(collected, o.optBoolean("day_only", false)) else "", updated)
+            }
+            val sync = listOf(listOf("last_success_at", Instant.ofEpochMilli(asOf).atZone(SHOP).toOffsetDateTime().toString()), listOf("sync_state", "CONNECTED"))
+            return Sheets.Lists(all, index, null, sync)
+        }
+
+        /** shop_report_state reply → the Reader's receiptReportStatus answer (records of date / worker / receiptId / savedAt),
+         *  or null when the database can't say. */
+        fun reportState(reply: JSONObject): JSONObject? {
+            if (!reply.optBoolean("ok", false) || reply.optJSONArray("records") == null) return null
+            return JSONObject(reply.toString()).put("source", "savedReports").put("truncated", reply.getJSONArray("records").length() >= 100)
         }
     }
 
@@ -77,6 +125,24 @@ class Direct(
             if (!tmp.renameTo(workersFile)) tmp.delete()
         } catch (_: Exception) { downUntil = now() + DOWN_MS }
     }
+
+    @Volatile private var snap: String? = null
+    @Volatile private var lastOrders: JSONArray? = null
+
+    /** The order lists from the database, or null when it can't give a whole list (then Google is read). Blocking: off main. */
+    fun orders(): Sheets.Lists? = if (down() || !on()) null else try {
+        pass()?.let { p ->
+            val r = JSONObject(call("shop_sofia_orders", JSONObject().put("p_token", p).also { b -> snap?.let { b.put("p_if_snap", it) } }))
+            val rows = if (r.optBoolean("unchanged", false)) lastOrders else r.optJSONArray("orders")
+            rows?.let { lists(r, it) }?.also { if (!r.optBoolean("unchanged", false)) { lastOrders = rows; snap = r.optString("snap").ifEmpty { null } } }
+        }
+    } catch (_: Exception) { downUntil = now() + DOWN_MS; null }
+
+    /** Which saved reports hold this receipt, in the Reader's answer shape, or null (then the Reader is asked). */
+    fun reportState(number: String, tx: String = ""): JSONObject? = if (down() || !on()) null else try {
+        pass()?.let { p -> reportState(JSONObject(call("shop_report_state", JSONObject().put("p_token", p).put("p_number", Lookup.digits(number))
+            .also { if (tx.isNotBlank()) it.put("p_tx", tx) }))) }
+    } catch (_: Exception) { downUntil = now() + DOWN_MS; null }
 
     private fun call(function: String, body: JSONObject): String = wire!!(function, body)
 }
