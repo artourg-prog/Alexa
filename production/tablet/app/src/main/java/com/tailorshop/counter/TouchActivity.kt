@@ -305,6 +305,20 @@ class TouchActivity : Activity() {
             reply(id, error(if (action == "find") "Enter a receipt number or the last four phone digits." else "Enter a receipt number."))
             return
         }
+        // 115 (086): the last 4 asks the database for just the matching orders first (3 s at most); the whole list is then read behind it.
+        // No answer in time, or an older database: everything below as before, from a list read now.
+        val started = System.nanoTime()
+        val fast = if (action == "find" && Lookup.pickupQuery(number) is Query.Last4) runCatching { finishes.findInDatabase(number) }.getOrNull() else null
+        if (fast != null) {
+            val query = Lookup.pickupQuery(number)
+            val results = Lookup.find(query, Lookup.parseOrders(fast.rows))
+            com.tailoring24.diagnostics.OperationTrace.detail("sofia_lookup", "", "answered", "matches", results.size, "database_find_ms", ((System.nanoTime() - started) / 1_000_000).toInt(), "offline", 0)
+            Thread { runCatching { refreshLists(ListReads.monotonic()) } }.start()
+            val extra = OrderIndex.find(number, index).filter { entry -> results.none { Lookup.digits(it.receipt) == Lookup.digits(entry.receipt) } }
+            logFind(number, results, extra)
+            reply(id, answer(action, number, results, results.isEmpty(), extra))
+            return
+        }
         // Always read now (owner 11-08): a number already in the copy used to be answered from a copy up to a minute old.
         runCatching { refreshLists(asked) }
         if (action == "find" && noAccess()) { logMiss(number, FindLog.NO_ACCESS); reply(id, error("This device has no access to the orders list, so nothing was searched.")); return }

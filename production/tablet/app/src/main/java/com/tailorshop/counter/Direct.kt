@@ -74,11 +74,14 @@ class Direct(
                 val state = o.optString("state"); val number = o.optString("number").trim()
                 if (number.isEmpty() || state !in setOf("NOT_READY", "READY", "COLLECTED")) continue
                 fun t(f: String) = if (o.isNull(f)) "" else o.optString(f).trim()
+                // 115 (086): every number's last 4 ("0102 0101"), today's first; Lookup.last4s reads it. Only phone_last4 without 086.
+                val all4 = o.optJSONArray("phone_last4s")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.matches(Regex("[0-9]{4}")) } }.orEmpty()
+                val phone = if (all4.size >= 2) all4.joinToString(" ") else t("phone_last4")
                 val cents = if (o.isNull("total_cents")) -1L else o.optLong("total_cents", -1L)
-                if (state != "COLLECTED") all += listOf(number, t("customer"), t("phone_last4"), t("date"), t("tailor"), t("payment"),
+                if (state != "COLLECTED") all += listOf(number, t("customer"), phone, t("date"), t("tailor"), t("payment"),
                     if (cents >= 0) dollars(cents) else "", t("account"), t("work"), t("tx_id"))
                 val collected = if (o.isNull("collected_at")) 0L else o.optLong("collected_at", 0L)
-                index += listOf(number, t("phone_last4"), t("customer"), state, t("promised"),
+                index += listOf(number, phone, t("customer"), state, t("promised"),
                     if (collected > 0) shopTime(collected, o.optBoolean("day_only", false)) else "", updated)
             }
             val sync = listOf(listOf("last_success_at", Instant.ofEpochMilli(asOf).atZone(SHOP).toOffsetDateTime().toString()), listOf("sync_state", "CONNECTED"))
@@ -139,6 +142,18 @@ class Direct(
             rows?.let { lists(r, it) }?.also { if (!r.optBoolean("unchanged", false)) { lastOrders = rows; snap = r.optString("snap").ifEmpty { null } } }
         }
     } catch (_: Exception) { downUntil = now() + DOWN_MS; null }
+
+    /**
+     * 115 (086): shop_sofia_find {last4} = only the open orders those 4 digits find, a few hundred bytes instead of the whole list, in the same shape
+     * as orders(). Null when the database can't answer within Direct's 3 s (TIMEOUT_MS): then Sofia searches its own copy, as before. A failure here
+     * never marks the database down, so the whole-list read is not affected. Blocking: off main.
+     */
+    fun find(last4: String): Sheets.Lists? = if (!last4.matches(Regex("[0-9]{4}")) || down() || !on()) null else try {
+        pass()?.let { p ->
+            val r = JSONObject(call("shop_sofia_find", JSONObject().put("p_token", p).put("p_body", JSONObject().put("last4", last4))))
+            if (r.optString("last4") != last4) null else r.optJSONArray("orders")?.let { lists(r, it) }
+        }
+    } catch (_: Exception) { null }
 
     /**
      * The rehearsal without Google (8178888694): the database's word on a new finish (019). "final" = its yes is enough, as Google's

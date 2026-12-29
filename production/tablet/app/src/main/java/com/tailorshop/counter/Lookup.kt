@@ -416,6 +416,10 @@ object Lookup {
 
     // ---- matching ----
 
+    /** 115 (086): the database's "0102 0101" = the last 4 of each number on the receipt; anything else (Google's full phone) = its last 4, as before. */
+    fun last4s(phone: String): List<String> = if (fourOnly(phone)) phone.trim().split(' ') else digits(phone).let { d -> if (d.length >= 4) listOf(d.takeLast(4)) else emptyList() }
+    fun fourOnly(phone: String): Boolean = phone.trim().matches(Regex("[0-9]{4}( [0-9]{4})*"))
+
     fun pickupQuery(number: String): Query =
         if (number.length == 4) Query.Last4(number) else Query.Receipt(number)
 
@@ -423,9 +427,9 @@ object Lookup {
         val hits = orders.filter { o ->
             val d = digits(o.phone)
             when (query) {
-                is Query.Last4 -> d.length >= 4 && d.takeLast(4) == query.digits
+                is Query.Last4 -> query.digits in last4s(o.phone)
                 // 109: the database gives only the last 4 digits; a full number then matches on those 4
-                is Query.FullPhone -> d.length >= 7 && d.takeLast(7) == query.digits.takeLast(7) || d.length == 4 && d == query.digits.takeLast(4)
+                is Query.FullPhone -> d.length >= 7 && d.takeLast(7) == query.digits.takeLast(7) || fourOnly(o.phone) && query.digits.takeLast(4) in last4s(o.phone)
                 is Query.Receipt -> digits(o.receipt) == query.number
                 is Query.Name -> nameMatches(query.words, o.customer)
             }
@@ -501,7 +505,7 @@ object Lookup {
         val d = digits(raw)
         val ten = if (d.length == 11 && d.startsWith("1")) d.drop(1) else d
         return if (ten.length == 10) "(${ten.substring(0, 3)}) ${ten.substring(3, 6)}-${ten.substring(6)}"
-            else if (d.length == 4 && raw.trim() == d) "…$d" else raw.trim()   // 109: only the last 4 digits are known
+            else if (fourOnly(raw)) raw.trim().split(' ').joinToString(" · ") { "…$it" } else raw.trim()   // 109: only the last 4 digits are known
     }
 
     /** "10/10/26" or "10-10-2026" -> 20261010; anything else -> 0. */

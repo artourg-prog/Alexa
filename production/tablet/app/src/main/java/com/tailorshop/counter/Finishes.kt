@@ -234,6 +234,7 @@ class Finishes(
 
     /** 109: the order lists from the database, or null (then the Sheets tabs are read). Blocking: off main. */
     fun ordersFromDatabase(): Sheets.Lists? = reads.orders()
+    fun findInDatabase(last4: String): Sheets.Lists? = reads.find(last4)   // 115 (086)
 
     private fun configWorkers(): List<String> = try {
         workerNames((ConnectionSetup.section(dir, "finish") ?: JSONObject(configFile.readText())))

@@ -28,7 +28,7 @@ object OrderIndex {
 
     /** Index rows for these last four phone digits (leading zeros kept), newest receipt first. */
     fun find(last4: String, entries: List<Entry>): List<Entry> =
-        entries.filter { Lookup.digits(it.phone).let { d -> d.length >= 4 && d.takeLast(4) == last4 } }
+        entries.filter { last4 in Lookup.last4s(it.phone) }   // 115: every number's last 4 from the database
             .sortedByDescending { Lookup.digits(it.receipt).toLongOrNull() ?: 0L }
 
     private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
