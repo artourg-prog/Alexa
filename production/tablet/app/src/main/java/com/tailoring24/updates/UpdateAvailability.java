@@ -13,7 +13,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class UpdateAvailability {
     public static final String PREFS="update-availability", CHANNEL="available_updates";
     static final int ID=241212, JOB=241213;
-    static final long PERIOD=30*60_000L;
+    /** 116 (review 8197725208, Art 8174380363: no periodic polling): a look when the app opens, at most once an hour; no background job. */
+    static final long PERIOD=60*60_000L;
     static final AtomicBoolean busy=new AtomicBoolean();
     static final java.util.concurrent.ExecutorService lane=Executors.newSingleThreadExecutor();
     public static final class Offer {
@@ -57,10 +58,9 @@ public final class UpdateAvailability {
         if(!busy.compareAndSet(false,true))return;
         lane.execute(()->{try{check(c);}catch(Exception ignored){}finally{busy.set(false);}});
     }
+    /** 116: no timer. Cancels the 30-minute job that builds up to 115 scheduled (it was persisted, so it outlives the update). */
     static void schedule(Context c){
-        JobScheduler js=c.getSystemService(JobScheduler.class);if(js==null||js.getPendingJob(JOB)!=null)return;
-        js.schedule(new JobInfo.Builder(JOB,new ComponentName(c,AvailabilityJob.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
-            .setPeriodic(PERIOD).setPersisted(true).build());
+        JobScheduler js=c.getSystemService(JobScheduler.class);if(js!=null)js.cancel(JOB);
     }
     static void resumed(Activity a){
         if(a instanceof UpdateReadyActivity)return;

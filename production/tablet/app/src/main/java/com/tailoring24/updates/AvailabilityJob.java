@@ -1,7 +1,7 @@
 package com.tailoring24.updates;
 import android.app.job.*;
+/** 116 (review 8197725208): never scheduled any more. A 30-minute job left by 115 or older only cancels itself. */
 public final class AvailabilityJob extends JobService {
- public boolean onStartJob(JobParameters p){if(!UpdateAvailability.busy.compareAndSet(false,true)){jobFinished(p,true);return false;}
-  UpdateAvailability.lane.execute(()->{boolean retry=false;try{UpdateAvailability.check(getApplicationContext());}catch(Exception e){retry=true;}finally{UpdateAvailability.busy.set(false);jobFinished(p,retry);}});return true;}
- public boolean onStopJob(JobParameters p){return true;}
+ public boolean onStartJob(JobParameters p){UpdateAvailability.schedule(getApplicationContext());return false;}
+ public boolean onStopJob(JobParameters p){return false;}
 }
