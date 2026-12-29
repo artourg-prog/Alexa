@@ -216,12 +216,13 @@ class Finishes(
         if (via == "reader") return
         // Asked at the Reader before 111 (a state, no route written down): it stays there, or a second sender could text it again.
         if (via == "" && i.sms.isNotEmpty()) { synchronized(this) { i.smsVia = "reader"; save() }; return }
-        if (via == "" && (!reads.on() || reads.down())) { synchronized(this) { i.smsVia = "reader"; save() }; return }
+        val fin = reads.finalHeard()   // 117: after the final word a new request never goes to the Reader; it waits for the database
+        if (via == "" && (!reads.on() || reads.down())) { if (!fin) synchronized(this) { i.smsVia = "reader"; save() }; return }
         if (via == "") synchronized(this) { i.smsVia = "db?"; save() }   // written down before the call
         when (val a = reads.readyText(i.smsId, i.expectedTx.ifEmpty { i.receiptId }, i.receipt, i.worker, i.scanId)) {
             is Direct.Text.Saved -> synchronized(this) { i.smsVia = "db"; if (a.state.isNotEmpty()) i.sms = a.state; i.smsWhy = a.reason }
             Direct.Text.Lost -> synchronized(this) { i.smsVia = "db" }
-            Direct.Text.NotSaved -> synchronized(this) { if (via == "") { i.smsVia = "reader" } else i.smsVia = "db" }
+            Direct.Text.NotSaved -> synchronized(this) { if (via == "") { i.smsVia = if (fin) "" else "reader" } else i.smsVia = "db" }
         }
     }
 
@@ -355,6 +356,18 @@ class Finishes(
                 // 113: the database's word first (019). "final" = its yes is enough, as Google's would be; anything else = Google decides.
                 val word = if (i.dbYes) "already" else reads.putScan(before)
                 if (word == "final") synchronized(this) { i.dbYes = true; if (i.sentMs == 0L) i.sentMs = System.currentTimeMillis(); save() }
+                // 117 (gap 4): after the final word Google gets no scan. The database's yes is the answer (as Google's ACCEPTED);
+                // without it the scan waits here and is asked there again, never at Google.
+                if (reads.finalHeard()) {
+                    // 019 gives its final yes only for today's work date, and after the final word 054 applies the scan to that day's report:
+                    // so it counts as Google's ADDED with today's shop date, and the report check below asks the database (never the Reader).
+                    if (i.dbYes) synchronized(this) {
+                        i.scan = "ADDED"; i.reason = ""
+                        if (!ReportConfirmation.validDay(i.workday)) i.workday = java.time.LocalDate.now(java.time.ZoneId.of("America/Los_Angeles")).toString()
+                        save()
+                    }
+                    else continue
+                } else {
                 if (word.isEmpty()) runCatching { direct?.invoke(before, "") }   // not saved there yet: the shadow copy, as before
                 // Google still gets every scan. When it can't be reached, a scan the database said yes to goes on (ready text, screen).
                 val r = try { post(url, JSONObject().put("secret", secret).put("mode", "addScan").put("scan", scan)) }
@@ -364,6 +377,9 @@ class Finishes(
                     synchronized(this) { if (i.sentMs == 0L) i.sentMs = System.currentTimeMillis(); applyScan(i, r) }
                     DirectScan.answer(i.scan).takeIf { it.isNotEmpty() }?.let { a -> runCatching { direct?.invoke(before, a) } }
                 }
+                }
+            } else if (reads.finalHeard()) {
+                // 117: no scanStatus at Google after the final word
             } else if (i.scan !in SCAN_FINAL || reportPending(i) && !ReportConfirmation.validDay(i.workday)) {
                 val r = post(url, JSONObject().put("secret", secret).put("mode", "scanStatus").put("scanId", i.scanId))
                 if (r.optBoolean("ok", true)) synchronized(this) { applyScan(i, r) }
@@ -394,6 +410,7 @@ class Finishes(
                     synchronized(this) { i.reportState="UNCONFIRMED";i.reportReason="Waiting for the Reader's work date" }
                 } else {
                     val r=reads.reportState(i.receipt,i.expectedTx)   // 109: the database first, the Reader when it can't say
+                        ?: (if (reads.finalHeard()) JSONObject().put("ok", false) else null)   // 117: after the final word, never the Reader
                         ?: post(url,JSONObject().put("secret",secret).put("mode","receiptReportStatus").put("number",i.receipt)
                         .also { if(i.expectedTx.isNotEmpty())it.put("receiptId",i.expectedTx) })
                     synchronized(this) {

@@ -234,8 +234,11 @@ class Pickups(
      *  was lost and it is asked there again); false = Pickups' web app, as before (no database, no order ID, or its switch is off). */
     private fun byDatabase(r: Req, confirmed: MutableList<Req>, problems: MutableList<Req>): Boolean {
         val d = reads ?: return false
-        if (r.txn.isEmpty() || r.via == "google") return false
-        if (r.via == "") { if (!d.on() || d.down()) return false; synchronized(this) { r.via = "db?"; save() } }
+        if (r.via == "google") return false   // sent to Google before the final word: it is asked there, never twice
+        // 117 (gap 11): after the final word a tap never goes to Google: no order ID, no database answer or a refusal = it waits here
+        val fin = d.finalHeard()
+        if (r.txn.isEmpty()) return fin
+        if (r.via == "") { if (!d.on() || d.down()) return fin; synchronized(this) { r.via = "db?"; save() } }
         when (val t = d.pickupTap(r.id, r.txn, r.at)) {
             is Direct.Tap.Saved -> synchronized(this) {
                 r.via = "db"; r.sent = true; if (r.sentAt == 0L) r.sentAt = System.currentTimeMillis()
@@ -244,7 +247,7 @@ class Pickups(
                 if (r.status in DONE) confirmed += r else problems += r
             }
             Direct.Tap.Lost -> synchronized(this) { r.via = "db" }                  // it may have it: never Google as well
-            Direct.Tap.NotSaved -> { synchronized(this) { r.via = if (r.via == "db") "db" else "google" }; return r.via == "db" }
+            Direct.Tap.NotSaved -> { synchronized(this) { r.via = if (r.via == "db") "db" else if (fin) "" else "google" }; return r.via == "db" || fin }
         }
         return true
     }

@@ -26,6 +26,7 @@ class Direct(
         const val DIRECTORY_EVERY_MS = 10 * 60_000L
         const val DOWN_MS = 60_000L             // after a failed call, go straight to Google for a minute
         const val TIMEOUT_MS = 3_000
+        const val FINAL_FILE = "final-word.txt"
         const val STATE_EVERY_MS = 120_000L     // "still here" with the same count, as Receipts' DirectNotes            // a finish save never waits long for the database before the Reader
 
         /** shop_ready_contact reply → the txId to bind. Only exactly one live, not voided receipt binds; 2+ (or only voided
@@ -134,10 +135,23 @@ class Direct(
     @Volatile private var snap: String? = null
     @Volatile private var lastOrders: JSONArray? = null
 
+    /**
+     * 117 (093; PR #38 gaps 4 and 11): the database's final word as last heard on an order-list read, kept on this device. Once true,
+     * Sofia sends nothing new to Google: no addScan, no ready text or Picked up there, no Reader report check; it waits for the database.
+     * Only a list answer that says "final": false turns it back (the shop undid the switch). Without 093 the answer says nothing: kept.
+     */
+    fun finalHeard(): Boolean = File(dir, FINAL_FILE).let { it.isFile && it.readText().trim() == "true" }
+    private fun heard(r: JSONObject) {
+        if (!r.optBoolean("ok", false) || !r.has("final") || r.isNull("final")) return
+        val v = r.optBoolean("final", false)
+        if (v != finalHeard()) File(dir, FINAL_FILE).let { f -> File(dir, "$FINAL_FILE.tmp").apply { writeText(v.toString()); renameTo(f) } }
+    }
+
     /** The order lists from the database, or null when it can't give a whole list (then Google is read). Blocking: off main. */
     fun orders(): Sheets.Lists? = if (down() || !on()) null else try {
         pass()?.let { p ->
             val r = JSONObject(call("shop_sofia_orders", JSONObject().put("p_token", p).also { b -> snap?.let { b.put("p_if_snap", it) } }))
+            heard(r)
             val rows = if (r.optBoolean("unchanged", false)) lastOrders else r.optJSONArray("orders")
             rows?.let { lists(r, it) }?.also { if (!r.optBoolean("unchanged", false)) { lastOrders = rows; snap = r.optString("snap").ifEmpty { null } } }
         }
