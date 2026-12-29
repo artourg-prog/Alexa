@@ -50,6 +50,9 @@ class Finishes(
         // asked again there only; "reader" = the database certainly didn't save it, the Reader as before.
         var smsVia: String = "",
         var smsWhy: String = "",   // the sender's reason for the SMS state (its own field: i.reason is the scan's)
+        // 113 (a test with Google disconnected): the shop database's own final yes to this scan (019, live since 12-28, as Receipts 441
+        // uses it). The ready text and the screen go on from it; [scan] stays Google's own answer, and Google still gets the scan.
+        var dbYes: Boolean = false,
     ) {
         fun number() = shown.ifEmpty { receipt }
     }
@@ -70,6 +73,7 @@ class Finishes(
             ageMs < 24 * 3600_000L -> 60_000L
             else -> 10 * 60_000L
         }
+        const val GOOGLE_DOWN_MS = 60_000L
         private const val TIMEOUT_MS = 25_000 // Apps Script can take over 10 s on a cold start; every call is safe to repeat
 
         fun recorded(i: Item) = i.scan in SCAN_APPLIED && i.reportState == "RECORDED" && ReportConfirmation.validDay(i.workday)
@@ -105,7 +109,7 @@ class Finishes(
             "HELD" -> "Отложено для проверки владельцем"
             "UNVERIFIED" -> "Ждёт: квитанции ещё нет в таблице"
             "ACCEPTED" -> "В очереди — ждёт планшет"
-            else -> "Отправляется…"
+            else -> if (i.dbYes) "Сохранено для ${i.worker}" else "Отправляется…"
         } else when (i.scan) {
             "ADDED" -> "Saved for ${i.worker}" + (if (i.appliedCents >= 0) ", ${dollars(i.appliedCents)}" else "")
             "ALREADY" -> "Already saved"
@@ -113,7 +117,7 @@ class Finishes(
             "HELD" -> "Held for owner review"
             "UNVERIFIED" -> "Waiting: receipt not in the sheet yet"
             "ACCEPTED" -> "Queued — waiting for the tablet"
-            else -> "Sending…"
+            else -> if (i.dbYes) "Saved for ${i.worker}" else "Sending…"
         }
         }
 
@@ -136,6 +140,7 @@ class Finishes(
             i.scan == "REJECTED" -> "Failed · ${scanText(i, false)}"
             receiptNotFound(i) -> "Failed · receipt not in the master list"
             i.scan in SCAN_APPLIED -> if (i.reportState == "UNCONFIRMED") "Applied on tablet · Daily Report not confirmed" else "Applied on tablet · waiting for Daily Report"
+            i.scan.isEmpty() && i.dbYes -> "Saved in the shop database · sending to Daily Report"
             i.scan.isEmpty() -> "Saved here · sending to Daily Report"
             else -> "Sent · waiting for the Daily Report tablet"
         } + if (i.sendSms) " · ${smsText(i, false)}" else ""
@@ -339,11 +344,18 @@ class Finishes(
             if (i.scan == "" || i.scan == "UNKNOWN") {
                 val scan = JSONObject().put("scanId", i.scanId).put("workerId", i.worker).put("receipt", i.receipt).put("scannedAt", i.scannedAt)
                     .also { if (i.expectedTx.isNotEmpty()) it.put("txId", i.expectedTx) }
-                runCatching { direct?.invoke(before, "") }
-                val r = post(url, JSONObject().put("secret", secret).put("mode", "addScan").put("scan", scan))
-                if (!r.optBoolean("ok", false)) { if (!r.optBoolean("retry", false)) synchronized(this) { i.reason = r.optString("error") }; continue }
-                synchronized(this) { if (i.sentMs == 0L) i.sentMs = System.currentTimeMillis(); applyScan(i, r) }
-                DirectScan.answer(i.scan).takeIf { it.isNotEmpty() }?.let { a -> runCatching { direct?.invoke(before, a) } }
+                // 113: the database's word first (019). "final" = its yes is enough, as Google's would be; anything else = Google decides.
+                val word = if (i.dbYes) "already" else reads.putScan(before)
+                if (word == "final") synchronized(this) { i.dbYes = true; if (i.sentMs == 0L) i.sentMs = System.currentTimeMillis(); save() }
+                if (word.isEmpty()) runCatching { direct?.invoke(before, "") }   // not saved there yet: the shadow copy, as before
+                // Google still gets every scan. When it can't be reached, a scan the database said yes to goes on (ready text, screen).
+                val r = try { post(url, JSONObject().put("secret", secret).put("mode", "addScan").put("scan", scan)) }
+                    catch (e: Exception) { if (!i.dbYes) throw e; null }
+                if (r != null) {
+                    if (!r.optBoolean("ok", false)) { if (!r.optBoolean("retry", false)) synchronized(this) { i.reason = r.optString("error") }; continue }
+                    synchronized(this) { if (i.sentMs == 0L) i.sentMs = System.currentTimeMillis(); applyScan(i, r) }
+                    DirectScan.answer(i.scan).takeIf { it.isNotEmpty() }?.let { a -> runCatching { direct?.invoke(before, a) } }
+                }
             } else if (i.scan !in SCAN_FINAL || reportPending(i) && !ReportConfirmation.validDay(i.workday)) {
                 val r = post(url, JSONObject().put("secret", secret).put("mode", "scanStatus").put("scanId", i.scanId))
                 if (r.optBoolean("ok", true)) synchronized(this) { applyScan(i, r) }
@@ -351,7 +363,7 @@ class Finishes(
             if (shouldYield()) continue
             // The SMS is requested once the scan row exists and isn't refused or held (coordinator 6489109587).
             val smsRequest=synchronized(this) {
-                if (i.durable && i.sendSms && i.sms !in SMS_FINAL && i.scan in setOf("ACCEPTED", "UNVERIFIED", "ADDED", "ALREADY")) {
+                if (i.durable && i.sendSms && i.sms !in SMS_FINAL && (i.scan in setOf("ACCEPTED", "UNVERIFIED", "ADDED", "ALREADY") || i.dbYes && i.scan in setOf("", "UNKNOWN"))) {
                     JSONObject().put("requestId",i.smsId).put("receipt",i.receipt).put("choice",if(i.sms=="")"now" else "status")
                         .put("by",i.worker).put("source","sofia").also { if(i.receiptId.isNotEmpty())it.put("receiptId",i.receiptId)
                             if(i.expectedTx.isNotEmpty())it.put("txId",i.expectedTx) }
@@ -425,8 +437,13 @@ class Finishes(
     }
 
     // Apps Script answers a POST with a redirect to the result, which must be fetched with GET.
-    private fun post(url: String, body: JSONObject): JSONObject =
-        SofiaTrace.post("sofia_finish_server", body) { postObserved(url, body) }
+    private fun post(url: String, body: JSONObject): JSONObject {
+        // 113: after Google could not be reached, don't make every entry wait out its own 25 s for a minute; the next pass tries again.
+        if (clock() < googleDownUntil) throw java.io.IOException("Google not reachable a moment ago")
+        return try { SofiaTrace.post("sofia_finish_server", body) { postObserved(url, body) } }
+            catch (e: java.io.IOException) { googleDownUntil = clock() + GOOGLE_DOWN_MS; throw e }
+    }
+    @Volatile private var googleDownUntil = 0L
 
     private fun postObserved(url: String, body: JSONObject): JSONObject {
         poster?.let { return it(url, body) }
@@ -479,7 +496,7 @@ class Finishes(
                     optString("smsId"), optString("sms"), durable = true,
                     workday=optString("workday"),reportState=optString("reportState"),reportReason=optString("reportReason"),confirmedMs=optLong("confirmedMs",0),
                     expectedTx=optString("expectedTx"),bound=optBoolean("bound"),replyTx=optString("replyTx"),
-                    sentMs=optLong("sentMs"),appliedMs=optLong("appliedMs"),savedAt=optString("savedAt"),shown=optString("shown"),smsVia=optString("smsVia"),smsWhy=optString("smsWhy"))
+                    sentMs=optLong("sentMs"),appliedMs=optLong("appliedMs"),savedAt=optString("savedAt"),shown=optString("shown"),smsVia=optString("smsVia"),smsWhy=optString("smsWhy"),dbYes=optBoolean("dbYes"))
             }
         } catch (e: Exception) {
             items.clear() // a partially parsed file must not masquerade as a complete recovered queue
@@ -494,7 +511,7 @@ class Finishes(
         .put("smsId", it.smsId).put("sms", it.sms).put("smsVia", it.smsVia).put("smsWhy", it.smsWhy).put("workday",it.workday).put("reportState",it.reportState)
         .put("reportReason",it.reportReason).put("confirmedMs",it.confirmedMs)
         .put("expectedTx",it.expectedTx).put("bound",it.bound).put("replyTx",it.replyTx)
-        .put("sentMs",it.sentMs).put("appliedMs",it.appliedMs).put("savedAt",it.savedAt).put("shown",it.shown)
+        .put("sentMs",it.sentMs).put("appliedMs",it.appliedMs).put("savedAt",it.savedAt).put("shown",it.shown).put("dbYes",it.dbYes)
 
     private fun save(): Boolean {
         if(recoveryBlocked) { saveFailed=true;return false }

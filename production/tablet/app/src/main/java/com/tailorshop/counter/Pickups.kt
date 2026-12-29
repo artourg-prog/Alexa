@@ -31,13 +31,18 @@ class Pickups(
     private val dir: File,
     private val replace: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
     private val poster: ((String, JSONObject) -> JSONObject)? = null, // tests: a fake server
+    private val reads: Direct? = null, // 035: the shop's database decides a Picked up tap; the Pickups web app only when it certainly didn't save
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     // durable = this exact record (with its id) is in the queue file; not stored, true for everything read back.
     // txn = the Txn of the row the person tapped (Pickups 25a539c), fixed when the tap is made and sent on every retry;
     // "" for a tap made without one (column absent, or saved by 0.56): never given one later.
     data class Req(val id: String, val receipt: String, val at: Long, var sent: Boolean = false, var status: String = "",
                    var resolved: Boolean = false, var sentAt: Long = 0L, var durable: Boolean = false, val txn: String = "",
-                   val shown: String = "") { // shown = the recorded spelling when it differs; only the plain number is sent
+                   val shown: String = "",   // shown = the recorded spelling when it differs; only the plain number is sent
+                   // 113: where the tap went, as the ready text: "" not yet; "db?" about to ask the database (written first); "db" it may
+                   // have it, asked there only; "google" the database certainly didn't save it (its switch is off): Pickups' web app, as before.
+                   var via: String = "") {
         fun number() = shown.ifEmpty { receipt }
         /** This tap is about that row: same number, and the same Txn whenever both are known (number only otherwise). */
         fun about(receipt: String, txn: String) = this.receipt == Lookup.digits(receipt) && (this.txn.isEmpty() || txn.isEmpty() || this.txn == txn)
@@ -57,6 +62,14 @@ class Pickups(
         private const val TIMEOUT_MS = 10_000
 
         /** pickupRequest reply -> new status for the request, or null to keep it unsent and retry (FULL, network). */
+        /** 035's answer to a pickup tap, in this queue's states. Anything else is for a person to check, never taken as picked up. */
+        fun tapState(result: String): String = when (result) {
+            "PICKED_UP" -> "APPLIED"
+            "ALREADY" -> "ALREADY_PICKED_UP"
+            "BAD_REQUEST" -> "BAD_REQUEST"
+            else -> "NEEDS_CHECK"   // NOT_READY, STALE, anything new
+        }
+
         fun afterRequest(result: String): String? = when (result) {
             "QUEUED", "ALREADY" -> "QUEUED"
             "BAD_REQUEST" -> "BAD_REQUEST"
@@ -175,9 +188,11 @@ class Pickups(
         }
         for (r in todo.filter { !it.sent }) {
             if (shouldYield()) return out(false)
-            val res = post(url, JSONObject().put("secret", secret).put("mode", "pickupRequest").put("requestId", r.id)
+            if (byDatabase(r, confirmed, problems)) continue
+            if (googleDown()) continue   // 113: Google unreachable a moment ago: this tap waits, the database's taps still go
+            val res = google(url, JSONObject().put("secret", secret).put("mode", "pickupRequest").put("requestId", r.id)
                 .put("receipt", r.receipt).put("revision", "").put("at", java.time.Instant.ofEpochMilli(r.at).toString())
-                .also { if (r.txn.isNotEmpty()) it.put("txnId", r.txn) })
+                .also { if (r.txn.isNotEmpty()) it.put("txnId", r.txn) }) ?: continue
             val result = res.optString("result")
             if (result == "DENIED") return out(true)
             val next = afterRequest(result) ?: continue
@@ -187,9 +202,10 @@ class Pickups(
                 if (next == "QUEUED") { r.sent = true; r.sentAt = System.currentTimeMillis(); sent += r } else problems += r
             }
         }
-        for (batch in batches(todo.filter { it.sent }.map { it.id })) {
+        for (batch in batches(todo.filter { it.sent && it.via != "db" }.map { it.id })) {
             if (shouldYield()) return out(false)
-            val res = post(url, JSONObject().put("secret", secret).put("mode", "pickupStatus").put("requestIds", JSONArray(batch)))
+            if (googleDown()) break
+            val res = google(url, JSONObject().put("secret", secret).put("mode", "pickupStatus").put("requestIds", JSONArray(batch))) ?: break
             if (res.optString("result") == "DENIED") return out(true)
             val states = res.optJSONObject("states") ?: res.optJSONObject("statuses") ?: res
             synchronized(this) {
@@ -203,6 +219,31 @@ class Pickups(
             }
         }
         return out(false)
+    }
+
+    /** 113: Google's web app, or null when it can't be reached (then it is skipped for a minute; nothing is lost, the tap stays here). */
+    @Volatile private var googleDownUntil = 0L
+    private fun googleDown() = clock() < googleDownUntil
+    private fun google(url: String, body: JSONObject): JSONObject? = try { post(url, body) }
+        catch (e: java.io.IOException) { googleDownUntil = clock() + Finishes.GOOGLE_DOWN_MS; null }
+
+    /** 113: a Picked up tap bound to its order goes to the shop's database first (035). True = handled there (decided, or its answer
+     *  was lost and it is asked there again); false = Pickups' web app, as before (no database, no order ID, or its switch is off). */
+    private fun byDatabase(r: Req, confirmed: MutableList<Req>, problems: MutableList<Req>): Boolean {
+        val d = reads ?: return false
+        if (r.txn.isEmpty() || r.via == "google") return false
+        if (r.via == "") { if (!d.on() || d.down()) return false; synchronized(this) { r.via = "db?"; save() } }
+        when (val t = d.pickupTap(r.id, r.txn, r.at)) {
+            is Direct.Tap.Saved -> synchronized(this) {
+                r.via = "db"; r.sent = true; if (r.sentAt == 0L) r.sentAt = System.currentTimeMillis()
+                r.status = tapState(t.result)
+                com.tailoring24.diagnostics.OperationTrace.mark("sofia_pickup_state", r.id, if (r.status in setOf("APPLIED", "ALREADY_PICKED_UP")) r.status else "unknown", 0)
+                if (r.status in DONE) confirmed += r else problems += r
+            }
+            Direct.Tap.Lost -> synchronized(this) { r.via = "db" }                  // it may have it: never Google as well
+            Direct.Tap.NotSaved -> { synchronized(this) { r.via = if (r.via == "db") "db" else "google" }; return r.via == "db" }
+        }
+        return true
     }
 
     // Apps Script answers a POST with a redirect to the result, which must be fetched with GET.
@@ -238,7 +279,7 @@ class Pickups(
             for (i in 0 until a.length()) a.getJSONObject(i).run {
                 // Older files lack "resolved"/"sentAt": read as not checked / unknown, nothing pending is lost.
                 reqs += Req(getString("id"), getString("receipt"), getLong("at"), optBoolean("sent"), optString("status"),
-                    optBoolean("resolved"), optLong("sentAt", if (optBoolean("sent")) getLong("at") else 0L), durable = true, txn = optString("txn"), shown = optString("shown"))
+                    optBoolean("resolved"), optLong("sentAt", if (optBoolean("sent")) getLong("at") else 0L), durable = true, txn = optString("txn"), shown = optString("shown"), via = optString("via"))
             }
         } catch (e: Exception) {
             reqs.clear()
@@ -253,7 +294,7 @@ class Pickups(
         if (queueBlocked) { saveFailed = true; return false }
         val a = JSONArray()
         reqs.forEach { a.put(JSONObject().put("id", it.id).put("receipt", it.receipt).put("at", it.at).put("sent", it.sent)
-            .put("status", it.status).put("resolved", it.resolved).put("sentAt", it.sentAt).put("txn", it.txn).put("shown", it.shown)) }
+            .put("status", it.status).put("resolved", it.resolved).put("sentAt", it.sentAt).put("txn", it.txn).put("shown", it.shown).put("via", it.via)) }
         val ok = try {
             FileOutputStream(tmpFile).use { it.write(a.toString().toByteArray()); it.fd.sync() }
             replace(tmpFile, queueFile)

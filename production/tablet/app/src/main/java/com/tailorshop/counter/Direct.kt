@@ -139,6 +139,54 @@ class Direct(
         }
     } catch (_: Exception) { downUntil = now() + DOWN_MS; null }
 
+    /**
+     * The rehearsal without Google (8178888694): the database's word on a new finish (019). "final" = its yes is enough, as Google's
+     * would be; "saved" = kept, Google decides; "already" = it has this scan from before; "" = nothing (off, not approved, no answer).
+     */
+    fun putScan(i: Finishes.Item, google: String = ""): String {
+        if (!on() || down()) return ""
+        val p = try { pass() } catch (_: Exception) { null } ?: return ""
+        return try {
+            val body = JSONObject().put("scanId", i.scanId).put("worker", i.worker).put("receipt", i.receipt).put("txId", i.expectedTx)
+                .put("scannedAt", i.scannedAt).put("source", "sofia").also { if (google.isNotEmpty()) it.put("google", google) }
+            val r = JSONObject(call("shop_put_scan", JSONObject().put("p_token", p).put("p_scan", body)))
+            when {
+                !r.optBoolean("ok", false) -> ""
+                r.optString("result") == "saved" && r.optBoolean("final", false) -> "final"
+                r.optString("result") in setOf("saved", "already") -> r.optString("result")
+                else -> ""
+            }
+        } catch (_: Exception) { downUntil = now() + DOWN_MS; "" }
+    }
+
+    /** 035 (Pickups Mac's proposal, PR #38 8178743896): a Picked up tap decided by the database. Same three outcomes as [readyText]. */
+    sealed class Tap {
+        data class Saved(val result: String, val mark: JSONObject?) : Tap()
+        object NotSaved : Tap()
+        object Lost : Tap()
+    }
+    private val TAP_NOTHING_SAVED = setOf("unknown device", "waiting for approval", "not a tap", "google decides")
+
+    /** shop_pickup_tap {opId, txId, action: pickup, tapAt}. Only for a tap bound to its order's ID: never a receipt number. */
+    fun pickupTap(opId: String, txId: String, tapAt: Long): Tap {
+        if (!on() || txId.isEmpty()) return Tap.NotSaved
+        val p = try { pass() } catch (_: Exception) { null } ?: return Tap.NotSaved
+        val raw = try {
+            call("shop_pickup_tap", JSONObject().put("p_token", p).put("p_tap", JSONObject().put("opId", opId).put("txId", txId).put("action", "pickup").put("tapAt", tapAt)))
+        } catch (e: Exception) {
+            downUntil = now() + DOWN_MS
+            return if (e.message == "HTTP 404") Tap.NotSaved else Tap.Lost
+        }
+        val r = try { JSONObject(raw) } catch (_: Exception) { return Tap.Lost }
+        if (!r.optBoolean("ok", false)) return when (r.optString("error")) {
+            in TAP_NOTHING_SAVED -> Tap.NotSaved
+            "operation already used" -> Tap.Saved("BAD_REQUEST", null)   // our id names another tap: nothing saved, a person checks
+            else -> Tap.Lost
+        }
+        if (r.optString("opId") != opId) return Tap.Lost
+        return Tap.Saved(r.optString("result").trim().uppercase(), r.optJSONObject("mark"))
+    }
+
     /** 111: what became of a ready-text request: saved with a state, certainly not saved, or not known (the answer was lost). */
     private val NOTHING_SAVED = setOf("unknown device", "waiting for approval", "not a request")
 

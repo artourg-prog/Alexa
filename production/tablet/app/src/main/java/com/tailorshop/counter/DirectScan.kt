@@ -75,32 +75,13 @@ class DirectScan(
         /** The receipt lookup and workers list (107): same device and pass, short timeouts. Off (Google only) when no address. */
         fun reads(ctx: Context): Direct = if (!on()) Direct(ctx.applicationContext.filesDir) else {
             val d = shared(ctx)
-            Direct(ctx.applicationContext.filesDir, wire = { f, b -> post(f, b, if (f == "shop_sofia_orders") 8_000 else Direct.TIMEOUT_MS) }, pass = { d.approvedPass() })
+            Direct(ctx.applicationContext.filesDir, wire = http.wire(), pass = { d.approvedPass() })
         }
 
         /** App updates from the database's storage (StorageBuilds): same device and pass. Null when this build has no address. */
         fun storageBuilds(ctx: Context, channel: String): StorageBuilds? = if (!on()) null else {
             val d = shared(ctx)
-            StorageBuilds(BuildConfig.DIRECT_URL.trimEnd('/'), channel, { runCatching { d.approvedPass() }.getOrNull() }, ::fetch)
-        }
-
-        /** POST (JSON body, to the function, with the public key) or GET (a storage link). Redirects are never followed. */
-        private fun fetch(url: String, body: JSONObject?): Pair<Int, ByteArray> {
-            val c = URL(url).openConnection() as HttpURLConnection
-            try {
-                c.instanceFollowRedirects = false
-                c.connectTimeout = 8_000; c.readTimeout = 30_000
-                if (body != null) {
-                    c.requestMethod = "POST"; c.doOutput = true
-                    c.setRequestProperty("Content-Type", "application/json")
-                    c.setRequestProperty("apikey", BuildConfig.DIRECT_PUBLIC_KEY)
-                    c.setRequestProperty("Authorization", "Bearer " + BuildConfig.DIRECT_PUBLIC_KEY)
-                    c.outputStream.use { it.write(body.toString().toByteArray()) }
-                }
-                val code = c.responseCode
-                val bytes = if (code == 200) c.inputStream.use { it.readBytes() } else ByteArray(0)
-                return code to bytes
-            } finally { c.disconnect() }
+            StorageBuilds(BuildConfig.DIRECT_URL.trimEnd('/'), channel, { runCatching { d.approvedPass() }.getOrNull() }, http::fetch)
         }
 
         /** The one the app uses: its own thread, so Google's request is never behind it. Null when off. */
@@ -112,18 +93,9 @@ class DirectScan(
                 Log.i("TailorCounter", "direct scan $google ${if (ok) "saved" else "left to Google"} in ${System.currentTimeMillis() - t} ms") } }
         }
 
-        private fun post(function: String, body: JSONObject): String = post(function, body, 8_000)
-        private fun post(function: String, body: JSONObject, timeoutMs: Int): String {
-            val c = URL("${BuildConfig.DIRECT_URL}/rest/v1/rpc/$function").openConnection() as HttpURLConnection
-            try {
-                c.instanceFollowRedirects = false
-                c.connectTimeout = timeoutMs; c.readTimeout = timeoutMs; c.requestMethod = "POST"; c.doOutput = true
-                c.setRequestProperty("Content-Type", "application/json"); c.setRequestProperty("apikey", BuildConfig.DIRECT_PUBLIC_KEY)
-                c.outputStream.use { it.write(body.toString().toByteArray()) }
-                if (c.responseCode != 200) throw java.io.IOException("HTTP ${c.responseCode}")
-                return c.inputStream.bufferedReader().use { it.readText() }
-            } finally { c.disconnect() }
-        }
+        private val http by lazy { DirectHttp(BuildConfig.DIRECT_URL.trimEnd('/'), BuildConfig.DIRECT_PUBLIC_KEY) }
+        private fun post(function: String, body: JSONObject): String = http.rpc(function, body, 8_000)
+        private fun post(function: String, body: JSONObject, timeoutMs: Int): String = http.rpc(function, body, timeoutMs)
 
         private const val ALIAS = "24ht_sofia_direct"
         private fun key(): SecretKey {

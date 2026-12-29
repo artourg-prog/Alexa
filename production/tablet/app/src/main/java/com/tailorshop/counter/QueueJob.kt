@@ -20,7 +20,7 @@ object Queues {
     val syncing = java.util.concurrent.atomic.AtomicBoolean(false)
     val workPriority = WorkPriority()
     @Synchronized fun finishes(ctx: Context): Finishes = f ?: Finishes(ctx.applicationContext.filesDir, direct = DirectScan.start(ctx), reads = DirectScan.reads(ctx)).also { f = it }
-    @Synchronized fun pickups(ctx: Context): Pickups = p ?: Pickups(ctx.applicationContext.filesDir).also { p = it }
+    @Synchronized fun pickups(ctx: Context): Pickups = p ?: Pickups(ctx.applicationContext.filesDir, reads = DirectScan.reads(ctx)).also { p = it }   // 113: 035 first
     @Synchronized fun findLog(ctx: Context): FindLog = l ?: FindLog(ctx.applicationContext.filesDir).also { l = it }
 
     fun syncPass(finishes: Finishes, pickups: Pickups): Pair<List<Finishes.Item>, Pickups.Outcome> {
