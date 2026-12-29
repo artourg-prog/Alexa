@@ -21,6 +21,7 @@ class Finishes(
     private val dir: File,
     private val replace: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
     private val poster: ((String, JSONObject) -> JSONObject)? = null, // tests: a fake Reader
+    private val direct: Direct = Direct(dir), // the new database first; the Reader / config when it can't say
 ) {
     data class Item(
         val scanId: String, val worker: String, val receipt: String, val scannedAt: String, val createdMs: Long,
@@ -157,8 +158,13 @@ class Finishes(
         if(!recoveryBlocked) try { recoveryAck.writeText(latestBackup().toString());warningFile.delete() } catch(_:Exception) { }
     }
 
-    /** The Approved Workers names from the config (exact spelling the Reader expects). */
-    fun workers(): List<String> = try {
+    /** The Approved Workers names (exact spelling the Reader expects): the database's last whole list, else the config's. */
+    fun workers(): List<String> = direct.cachedWorkers().ifEmpty { configWorkers() }
+
+    /** Asks the database for the workers list (at most every 10 minutes). Blocking: off main. */
+    fun refreshDirectory() = direct.refreshDirectory()
+
+    private fun configWorkers(): List<String> = try {
         workerNames((ConnectionSetup.section(dir, "finish") ?: JSONObject(configFile.readText())))
     } catch (_: Exception) { emptyList() }
 
@@ -377,9 +383,11 @@ class Finishes(
         return JSONObject(text)
     }
 
-    /** Read-only: the live receipts behind a number (findReceipt), for binding a NEW online submission before its
+    /** Read-only: the live receipts behind a number (database first, then Reader findReceipt), for binding a NEW online submission before its
      *  first addScan. Any failure → Resolution(false): the event is saved unbound, exactly as before. Network: off main. */
-    fun resolve(number: String): Resolution = try {
+    fun resolve(number: String): Resolution = direct.resolve(number) ?: resolveByReader(number)
+
+    private fun resolveByReader(number: String): Resolution = try {
         if (!configured()) Resolution(false) else {
             val cfg = (ConnectionSetup.section(dir, "finish") ?: JSONObject(configFile.readText()))
             resolution(post(cfg.getString("url"), JSONObject().put("secret", cfg.getString("secret"))

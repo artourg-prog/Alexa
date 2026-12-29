@@ -34,6 +34,7 @@ class TouchActivity : Activity() {
     private val writes = Executors.newSingleThreadExecutor()   // queue sync (network)
     private val saves = Executors.newSingleThreadExecutor()    // a person's Save / Picked up: never waits behind a sync pass
     private val updating = Executors.newSingleThreadExecutor()
+    private val directory = Executors.newSingleThreadExecutor() // the database's workers list: never in front of a Find
     private val syncing = Queues.syncing
     private val syncQueued = java.util.concurrent.atomic.AtomicBoolean(false)
     private lateinit var web: WebView
@@ -200,7 +201,7 @@ class TouchActivity : Activity() {
     override fun onDestroy() {
         destroyed = true; main.removeCallbacksAndMessages(null)
         web.removeJavascriptInterface("Sofia"); web.destroy(); tts?.shutdown()
-        reads.shutdown(); writes.shutdown(); saves.shutdown(); updating.shutdown(); super.onDestroy()
+        reads.shutdown(); writes.shutdown(); saves.shutdown(); updating.shutdown(); directory.shutdown(); super.onDestroy()
     }
 
     /** System Back steps back inside the page (as the on-screen Back does); on the home screen it leaves as before. */
@@ -293,7 +294,7 @@ class TouchActivity : Activity() {
 
     // Every tab (ready list, Order Index, Sync Status) in one read; see ListReads. A failed read keeps the
     // last good copy and marks everything offline with that copy's age, so the screen never presents it as current.
-    private fun refreshLists(asked: Long = ListReads.monotonic()) = lists.refresh(asked)
+    private fun refreshLists(asked: Long = ListReads.monotonic()) = lists.refresh(asked).also { directory.execute { runCatching { finishes.refreshDirectory() } } }
 
     private fun lookup(id: String, action: String, value: String, asked: Long) = SofiaTrace.work("sofia_lookup_request") { lookupObserved(id, action, value, asked) }
 

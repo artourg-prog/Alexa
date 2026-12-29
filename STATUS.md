@@ -1,5 +1,27 @@
 # Sofia Android (historical repository name Alexa) — status
 
+## December 29: tablet asks the new database first for a receipt and the workers list (Sofia Mac, candidate, not released)
+
+Task supabase-clean-cutover. Branch `sofia-mac/tablet-supabase-lookup`, based on main `3211a9c` (tablet 104).
+
+**What changed**
+- **Receipt lookup.** Before a finish scan is saved, the receipt behind a number now comes from the database (`shop_ready_contact`). It binds only when exactly one live, not-voided receipt has that number. Zero or two or more leave the scan unbound for the Reader, the same rule as `findReceipt`.
+- **Workers list.** The Approved Workers names come from the database's last whole list (`shop_directory`). A half or empty list never replaces a good one. The list is cached across restarts and refreshed at most every 10 minutes, on its own thread, never in front of a Find.
+- **Google stays the fallback.** When the database is off, the device isn't approved yet, or it doesn't answer, Sofia does exactly what 104 does: Reader `findReceipt` and the config's workers list.
+- **Timing.** A failed database call is skipped for a minute. The lookup waits at most 3 seconds, so a finish save is never held long.
+- **Device pass.** Same as Active Orders 1.24: the tablet makes its own pass, the database stores only its hash, and the shop approves the device "SM-T820 Sofia" once.
+- **Config.** `direct-config.json` (address and public key) goes in app storage over USB, like the other configs; never in git or the APK. Without it the feature is off.
+- **Nothing written to the database.** Nothing here writes to Supabase, and scans and texts still go to the Reader.
+
+**Tests:** 291/291 JVM tests, including the new `DirectTest` (6).
+
+**Not done:**
+- no version bump;
+- not built for release, not installed;
+- not tried against the live database (the device is not approved yet).
+
+Review of the exact SHA comes first. Codex keeps release and install.
+
 ## December 13 — reviewed synchronization correction, tablet 104
 
 Accepted the existing Sofia Mac corrective patch at 6f9f6a7. Tablet versionCode/versionName are now 104/104. All 285 JVM tests pass with zero failures, errors or skips; debug and release assemblies pass. The locally prepared Samsung APK retains the installed debug build variant and original signing certificate. The older 103 artifact is retained locally as the rollback source. Phone, Z5 and the separate payment candidate remain untouched. No Drive upload or manifest change. Installation and live latency acceptance are not yet claimed by this checkpoint.
