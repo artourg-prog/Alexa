@@ -24,6 +24,7 @@ class Step3NightTest {
     private val TX2 = "r-" + "b2".repeat(16)
     private var now = System.currentTimeMillis()
     private var databaseUp = true
+    private var storedRefused = false                 // a database that says so in its "already" answer
     private var scanWhy = ""                          // "" = takes today's scans; else answers result google with this why
     private var tapMode = "google decides"           // google decides | decides | lost (saved, answer lost) | unknown device
     private val dbScans = mutableMapOf<String, String>()   // scanId -> google answer it was told
@@ -39,7 +40,7 @@ class Step3NightTest {
                 .put("orders", JSONArray()).toString()
             "shop_put_scan" -> { val s = b.getJSONObject("p_scan"); val id = s.getString("scanId")
                 // as 108: a stored scanId = already; a new one only on its own day, and only when nothing else refuses it
-                if (id in dbScans) { dbScans[id] = s.optString("google"); JSONObject().put("ok", true).put("result", "already").toString() }
+                if (id in dbScans) { dbScans[id] = s.optString("google"); JSONObject().put("ok", true).put("result", "already").also { if (storedRefused) it.put("refused", true) }.toString() }
                 else if (scanWhy.isNotEmpty()) JSONObject().put("ok", true).put("result", "google").put("why", scanWhy).toString()
                 else { dbScans[id] = s.optString("google"); JSONObject().put("ok", true).put("result", "saved").put("final", true).toString() } }
             "shop_ready_request" -> JSONObject().put("ok", true).put("requestId", b.getJSONObject("p_request").getString("requestId")).put("state", "QUEUED").put("reason", "").toString()
@@ -116,6 +117,13 @@ class Step3NightTest {
         assertEquals("not waiting", 0, f.waitingSaves())
         val asked = dbCalls.count { it == "shop_put_scan" }; now += 60_000; finishes(d).sync()
         assertEquals("not asked again", asked, dbCalls.count { it == "shop_put_scan" }); assertEquals(emptyList<String>(), google)
+    }
+
+    @Test fun aStoredRefusedFinishIsNeverShownAsAdded() {
+        val d = dir(); val i = googleOnly(d); dbScans[i.scanId] = "no"; storedRefused = true
+        val f = finishes(d); f.sync()
+        val got = f.get(i.scanId)!!
+        assertFalse(got.dbYes); assertEquals("ACCEPTED", got.scan); assertTrue(got.reason.contains("refused")); assertEquals(0, f.waitingSaves())
     }
 
     @Test fun aFinishFromAnEarlierDayIsNotAskedNotCountedShownToCheck() {

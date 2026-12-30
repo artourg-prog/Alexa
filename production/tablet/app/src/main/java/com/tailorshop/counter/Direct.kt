@@ -230,6 +230,10 @@ class Direct(
             when {
                 !r.optBoolean("ok", false) -> ""
                 r.optString("result") == "saved" && r.optBoolean("final", false) -> "yes"
+                // 108's "already" doesn't say whether the stored row was refused (8212549903): a refused or unconfirmed one is
+                // never shown as added once the database says so in this answer ("refused": true / "confirmed": false)
+                r.optString("result") == "already" && r.optBoolean("refused", false) -> "no:refused"
+                r.optString("result") == "already" && r.has("confirmed") && !r.optBoolean("confirmed") -> ""
                 r.optString("result") == "already" -> "yes"
                 r.optString("result") == "google" -> "no:" + r.optString("why").ifEmpty { "google" }
                 else -> ""
