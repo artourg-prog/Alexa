@@ -382,9 +382,12 @@ class Finishes(
                 if (reads.finalHeard()) {
                     // 019 gives its final yes only for today's work date, and after the final word 054 applies the scan to that day's report:
                     // so it counts as Google's ADDED with today's shop date, and the report check below asks the database (never the Reader).
-                    if (i.dbYes) synchronized(this) {
-                        i.scan = "ADDED"; i.reason = ""
-                        if (!ReportConfirmation.validDay(i.workday)) i.workday = java.time.LocalDate.now(java.time.ZoneId.of("America/Los_Angeles")).toString()
+                    // 136: 132's code with this one correction (as 135): "already" is the same yes, when the first answer was lost or 118
+                    // settled the finish. 132 asked for ever, counted it as waiting, and its ready text never went.
+                    if (i.dbYes || word == "already") synchronized(this) {
+                        if (!ReportConfirmation.validDay(i.workday)) i.workday = if (word == "already") workdayOf(i) else today()
+                        i.dbYes = true; i.scan = "ADDED"; i.reason = ""
+                        if (i.sentMs == 0L) i.sentMs = System.currentTimeMillis()
                         save()
                     }
                     // 130 (Active Orders Mac 8213990993, Receipts Mac 8214022462): made before midnight, reached the database after it.

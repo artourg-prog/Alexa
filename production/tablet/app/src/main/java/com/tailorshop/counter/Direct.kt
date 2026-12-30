@@ -209,6 +209,7 @@ class Direct(
             when {
                 !r.optBoolean("ok", false) -> ""
                 r.optString("result") == "saved" && r.optBoolean("final", false) -> "final"
+                r.optString("result") == "already" && (r.optBoolean("refused", false) || r.has("confirmed") && !r.optBoolean("confirmed")) -> ""
                 r.optString("result") in setOf("saved", "already") -> r.optString("result")
                 // 130 (Active Orders Mac 8213990993): the database won't take it on its day ("not today": made before midnight, sent
                 // after). Before the final word Google decides as before; after it, Finishes holds it for the owner with its own day.
