@@ -209,6 +209,9 @@ class Direct(
                 !r.optBoolean("ok", false) -> ""
                 r.optString("result") == "saved" && r.optBoolean("final", false) -> "final"
                 r.optString("result") in setOf("saved", "already") -> r.optString("result")
+                // 130 (Active Orders Mac 8213990993): the database won't take it on its day ("not today": made before midnight, sent
+                // after). Before the final word Google decides as before; after it, Finishes holds it for the owner with its own day.
+                r.optString("result") == "google" && r.optString("why") == "not today" -> "no:not today"
                 else -> ""
             }
         } catch (_: Exception) { downUntil = now() + DOWN_MS; "" }

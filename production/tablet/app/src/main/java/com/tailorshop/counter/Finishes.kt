@@ -380,9 +380,20 @@ class Finishes(
                         if (!ReportConfirmation.validDay(i.workday)) i.workday = java.time.LocalDate.now(java.time.ZoneId.of("America/Los_Angeles")).toString()
                         save()
                     }
+                    // 130 (Active Orders Mac 8213990993, Receipts Mac 8214022462): made before midnight, reached the database after it.
+                    // An answer, not a wait: HELD with the day it was made, as the scan page holds it (PAST_DAY). Shown as "held for owner
+                    // review", not counted as waiting, never asked again, no ready text by itself.
+                    else if (word == "no:not today") synchronized(this) {
+                        val day = workdayOf(i)
+                        i.scan = "HELD"; i.workday = day; i.sentMs = System.currentTimeMillis()   // kept a day from now (save)
+                        i.reason = "PAST_DAY: made on $day, reached the shop database after midnight — held for the owner's review"
+                        if (i.sendSms && i.sms.isEmpty()) { i.sms = "HELD"; i.smsWhy = "the finish is held: no text by itself" }
+                        save()
+                        com.tailoring24.diagnostics.OperationTrace.detail("sofia_finish_past_day", i.scanId, "held")
+                    }
                     else continue
                 } else {
-                if (word.isEmpty()) runCatching { direct?.invoke(before, "") }   // not saved there yet: the shadow copy, as before
+                if (word.isEmpty() || word.startsWith("no:")) runCatching { direct?.invoke(before, "") }   // not saved there yet: the shadow copy, as before
                 // Google still gets every scan. When it can't be reached, a scan the database said yes to goes on (ready text, screen).
                 val r = try { post(url, JSONObject().put("secret", secret).put("mode", "addScan").put("scan", scan)) }
                     catch (e: Exception) { if (!i.dbYes) throw e; null }
@@ -595,7 +606,8 @@ class Finishes(
         if(recoveryBlocked) { saveFailed=true;return false }
         val a = JSONArray()
         val dayAgo = System.currentTimeMillis() - 24 * 3600_000L
-        items.removeAll { (if(recorded(it))it.confirmedMs else it.createdMs) < dayAgo && it.scan in SCAN_FINAL &&
+        // 130: a finish held for its past day is only on this screen (the database didn't take it): shown a whole day from when it was held
+        items.removeAll { (if(recorded(it))it.confirmedMs else if (it.reason.startsWith("PAST_DAY")) maxOf(it.sentMs, it.createdMs) else it.createdMs) < dayAgo && it.scan in SCAN_FINAL &&
             !reportPending(it) && (!it.sendSms || it.sms in SMS_FINAL) }
         items.forEach { a.put(json(it)) }
         val ok = try {

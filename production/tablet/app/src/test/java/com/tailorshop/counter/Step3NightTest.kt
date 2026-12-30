@@ -141,6 +141,30 @@ class Step3NightTest {
         }
     }
 
+    /** 130 (Active Orders Mac 8213990993): a finish made offline before midnight reaches the database after it: "not today". */
+    @Test fun aNewFinishTheDatabaseAnswersNotTodayIsHeldWithItsDayNotSendingForEver() {
+        val d = dir(); File(d, Direct.FINAL_FILE).writeText("true"); databaseUp = false
+        // made the evening before, with no network since
+        val made = System.currentTimeMillis() - 86400_000L
+        val f = finishes(d); val i = f.add("Andrei", "9999412", sendSms = true, nowMs = made)!!; f.sync()
+        assertEquals("kept, waiting", 1, f.waitingSaves()); assertEquals(emptyList<String>(), google)
+        val day = java.time.Instant.ofEpochMilli(made).atZone(java.time.ZoneId.of("America/Los_Angeles")).toLocalDate().toString()
+        // the next morning the database answers: not its day
+        databaseUp = true; scanWhy = "not today"; now += Direct.DOWN_MS + 1; val g = finishes(d); g.sync()
+        val got = g.get(i.scanId)!!
+        assertEquals("HELD", got.scan); assertEquals(day, got.workday); assertTrue(got.reason.startsWith("PAST_DAY"))
+        assertEquals("Not in Daily Report · held for owner review · SMS: held, to check — the finish is held: no text by itself", Finishes.overviewLine(got))
+        assertEquals("not waiting", 0, g.waitingSaves()); assertEquals("no ready text by itself", "HELD", got.sms)
+        assertFalse(dbCalls.contains("shop_ready_request")); assertEquals("never Google", emptyList<String>(), google)
+        val asked = dbCalls.count { it == "shop_put_scan" }; now += 60_000; finishes(d).sync(); finishes(d).sync()
+        assertEquals("not asked again", asked, dbCalls.count { it == "shop_put_scan" })
+        assertEquals("still shown the day it was held, though made over 24 h ago", "HELD", finishes(d).get(i.scanId)!!.scan)
+        // before the final word (until step 3) the same answer leaves it to Google, as today
+        val d2 = dir(); File(d2, Direct.FINAL_FILE).writeText("false"); google.clear()
+        val h = finishes(d2); val j = h.add("Andrei", "9999413", sendSms = false)!!; h.sync()
+        assertTrue("Google asked before the final word", google.contains("addScan")); assertEquals("ACCEPTED", h.get(j.scanId)!!.scan)
+    }
+
     @Test fun aFinishFromAnEarlierDayIsNotAskedNotCountedShownToCheck() {
         val d = dir(); val i = googleOnly(d)
         // the scan was made two days ago (its time and save time from the real clock, so the saved file is made older)
