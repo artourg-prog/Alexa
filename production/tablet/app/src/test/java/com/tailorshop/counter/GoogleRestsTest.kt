@@ -66,8 +66,8 @@ class GoogleRestsTest {
         direct(d).orders(); assertTrue(direct(d).googleRests()); assertTrue(Direct.googleRests(d))
         paused = null; now += 1; direct(d).orders(); assertTrue("an answer without 106 says nothing: kept", direct(d).googleRests())
         down = true; direct(d).orders(); assertTrue("the database down: kept", direct(d).googleRests())
-        down = false; paused = false; now += Direct.DOWN_MS + 1; direct(d).orders(); assertFalse("the pause ended", direct(d).googleRests())
-        assertTrue(direct(d).finalHeard())
+        down = false; paused = false; now += Direct.DOWN_MS + 1; direct(d).orders(); assertFalse("the pause ended", Direct.pauseHeard(d))
+        assertTrue(direct(d).finalHeard()); assertTrue("122: after the final word Google still rests", direct(d).googleRests())
     }
 
     @Test fun noSignInSoNoSheetAndNoDrive() {

@@ -29,7 +29,11 @@ class Direct(
         const val FINAL_FILE = "final-word.txt"
         const val RESTS_FILE = "google-rests.txt"
         /** 119 (database 106): Google rests on this device: MASTER's pause, as last heard on an order-list read. File only; any thread. */
-        fun googleRests(dir: File): Boolean = File(dir, RESTS_FILE).let { it.isFile && it.readText().trim() == "true" }
+        fun pauseHeard(dir: File): Boolean = File(dir, RESTS_FILE).let { it.isFile && it.readText().trim() == "true" }
+        /** 122 (Google list line 5, PR #38 8211547075 / 8211552493): Google also rests after the final word, so Sofia asks the database
+         *  or shows its saved list, never Google (sign-in, Sheets, Reader findReceipt / receiptReportStatus, Pickups' web app, Drive),
+         *  also when the database is slow or doesn't answer. Before the final word only MASTER's pause rests it, as in 119. */
+        fun googleRests(dir: File): Boolean = pauseHeard(dir) || finalHeard(dir)
         /** 120: the final word, as last heard on an order-list read. File only; any thread (SwitchDay). */
         fun finalHeard(dir: File): Boolean = File(dir, FINAL_FILE).let { it.isFile && it.readText().trim() == "true" }
         const val STATE_EVERY_MS = 120_000L     // "still here" with the same count, as Receipts' DirectNotes            // a finish save never waits long for the database before the Reader
@@ -154,7 +158,7 @@ class Direct(
     private fun heard(r: JSONObject) {
         if (!r.optBoolean("ok", false)) return
         if (r.has("final") && !r.isNull("final")) keep(FINAL_FILE, r.optBoolean("final", false), finalHeard())
-        if (r.has("paused") && !r.isNull("paused")) keep(RESTS_FILE, r.optBoolean("paused", false), googleRests())
+        if (r.has("paused") && !r.isNull("paused")) keep(RESTS_FILE, r.optBoolean("paused", false), pauseHeard(dir))
     }
     private fun keep(name: String, v: Boolean, was: Boolean) {
         if (v != was) File(dir, name).let { f -> File(dir, "$name.tmp").apply { writeText(v.toString()); renameTo(f) } }
@@ -289,4 +293,4 @@ class Direct(
 }
 
 /** 119: thrown before any request to Google while it rests (106): callers treat it as Google not reachable, so nothing is lost. */
-class GoogleRests : java.io.IOException("Google rests: the shop's database decides (MASTER paused)")
+class GoogleRests : java.io.IOException("Google rests: the shop's database decides (MASTER paused or the final word)")
