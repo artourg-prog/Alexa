@@ -482,7 +482,8 @@ class TouchActivity : Activity() {
         runCatching { refreshLists() }
         val phone4 = Lookup.digits(matches.single().phone).takeLast(4)
         val line = OrderIndex.pickupLine(true, !offline, indexFresh, index.filter { Lookup.digits(it.receipt) == number && Lookup.digits(it.phone).takeLast(4) == phone4 }, listAge)
-        if (!OrderIndex.pickupAllowed(line)) { reply(id, error("Pickup not recorded: $line.")); return }
+        // 120 (blocker 1): after the final word a failed re-read keeps the tap; the database decides it when it answers
+        if (!OrderIndex.pickupKept(line, SwitchDay.finalHeard(this) && txn.isNotEmpty())) { reply(id, error("Pickup not recorded: $line.")); return }
         if (orders.none { Lookup.digits(it.receipt) == number && it.txn == txn && it.ready }) { reply(id, error("This order changed. Look it up again.")); return }
         if (!pickups.addOrReuse(recorded, txn)) { reply(id, error("Pickup not saved on this phone. Please retry.")); return }
         val request = pickups.latest(number, txn)!!

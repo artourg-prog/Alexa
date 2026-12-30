@@ -26,7 +26,9 @@ class SwitchDayTest {
     private var tapAnswer = "google decides"
     private val taps = mutableListOf<String>()      // the op ids the database was asked with
     private val google = mutableListOf<String>()
+    private var down = false
     private val wire: (String, JSONObject) -> String = { fn, b ->
+        if (down) throw java.io.IOException("HTTP 503")
         when (fn) {
             "shop_sofia_orders" -> JSONObject().put("ok", true).put("as_of", now).put("snap", "s$now").put("final", final).put("paused", final)
                 .put("orders", JSONArray()).toString()
@@ -73,6 +75,31 @@ class SwitchDayTest {
         assertEquals(2, taps.size)
     }
 
+    /** Blocker 1 (Receipts Cloud 8211001608): database down → tap → database back → PICKED_UP, no restart, no hand action. */
+    @Test fun aTapKeptWhileTheDatabaseIsDownGoesWhenItIsBack() {
+        val d = dir(); final = true; tapAnswer = "PICKED_UP"; direct(d).orders(); taps.clear(); google.clear()
+        // the screen keeps it: the re-read failed only because the database was out of reach, and the database decides
+        assertTrue(OrderIndex.pickupKept(OrderIndex.NOT_REFRESHED, databaseDecides = true))
+        down = true
+        val p = pickups(d); assertTrue(p.addOrReuse("9999104", TX1)); p.sync()
+        assertFalse("not sent while the database is down", p.latest("9999104", TX1)!!.sent)
+        assertTrue("kept on the phone", p.pending().isNotEmpty()); assertTrue(p.databaseDown())
+        // the background job asks again only for this reason, after the final word
+        assertTrue(SwitchDay.jobAgain(unfinished = true, finalWord = true, databaseUnreached = p.databaseDown()))
+        down = false; now += Direct.DOWN_MS + 1
+        p.sync()                                                   // the same process: the job's next run or the push's "joined"
+        assertEquals("APPLIED", p.latest("9999104", TX1)!!.status); assertEquals("db", p.latest("9999104", TX1)!!.via)
+        assertEquals("Google was asked: $google", emptyList<String>(), google)
+        assertFalse(SwitchDay.jobAgain(unfinished = false, finalWord = true, databaseUnreached = false))
+    }
+
+    @Test fun aFailedReReadStillRefusesBeforeTheFinalWordAndAKnownPickupAlways() {
+        assertFalse("Google decides: a failed re-read refuses, as before", OrderIndex.pickupKept(OrderIndex.NOT_REFRESHED, databaseDecides = false))
+        assertFalse(OrderIndex.pickupKept("Picked up · 12/28/26", databaseDecides = true))
+        assertFalse(OrderIndex.pickupKept("Pickup status conflicting — check the tablet", databaseDecides = true))
+        assertTrue(OrderIndex.pickupKept("Not picked up", databaseDecides = false))
+    }
+
     @Test fun beforeTheFinalWordATapGoogleTookStaysGoogles() {
         val d = dir(); direct(d).orders()
         val p = pickups(d); p.addOrReuse("9999103", TX1); p.sync(); taps.clear()
@@ -114,6 +141,8 @@ class SwitchDayTest {
         assertTrue("the home screen's 5 s overview", overview.contains("Reason.TIMER"))
         val finds = t.substringAfter("private fun findsInto(").substringBefore("val tablet =")
         assertTrue("the two-minute re-read of open searches", finds.contains("Reason.TIMER"))
+        val keep = t.substringAfter("private fun savePickupObserved(").substringBefore("if (!pickups.addOrReuse(")
+        assertTrue("a Picked up with the database out of reach is kept after the final word (blocker 1)", keep.contains("finalHeard"))
         val resume = t.substringAfter("override fun onResume()").substringBefore("override fun onNewIntent")
         assertTrue("one look on opening", resume.contains("synchronizeQueues()"))
     }

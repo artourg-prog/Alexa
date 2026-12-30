@@ -98,7 +98,7 @@ object OrderIndex {
         collected.firstOrNull { it.collectedAt.isNotBlank() }?.let { return "Picked up · ${pretty(it.collectedAt)}" }
         if (collected.isNotEmpty()) return "Picked up · pickup time unknown"
         val fresh = readyFresh && indexFresh
-        if (!fresh) return "Pickup status unavailable — couldn't refresh"
+        if (!fresh) return NOT_REFRESHED
         if (!inReady && rows.none { it.state == State.READY || it.state == State.NOT_READY }) return "Pickup status unavailable"
         return when (age.level) {
             ListAge.Level.CURRENT -> "Not picked up"
@@ -108,6 +108,13 @@ object OrderIndex {
     }
 
     const val AGE_UNKNOWN = "Pickup status unavailable — list age unknown"
+    const val NOT_REFRESHED = "Pickup status unavailable — couldn't refresh"
+
+    /** 120 (Receipts Cloud 8211001608, blocker 1): after the final word the shop's database decides every tap (an order already
+     *  picked up comes back ALREADY_PICKED_UP), so a re-read that failed because the database was out of reach no longer refuses
+     *  the tap: it is kept on the phone and sent when the database answers. A pickup or conflict already known still refuses.
+     *  Before the final word (Google decides) a failed re-read refuses, as before (owner 11-02 / 11-03). */
+    fun pickupKept(line: String, databaseDecides: Boolean) = pickupAllowed(line) || databaseDecides && line == NOT_REFRESHED
 
     /** A tap may be kept on a current or older list (the tablet decides, owner 11-03); never on a pickup, conflict or failed read. */
     fun pickupAllowed(line: String) = line.startsWith("Not picked up") || line == AGE_UNKNOWN
