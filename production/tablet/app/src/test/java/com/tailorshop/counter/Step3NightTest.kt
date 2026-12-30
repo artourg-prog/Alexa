@@ -154,6 +154,25 @@ class Step3NightTest {
         now += 60_000; pickups(d).sync(); assertEquals("never twice", 1, google.count { it == "pickupRequest" })
     }
 
+    /** 126 (found on the emulator): a tap Google has, the database's answer about it lost: it stays Google's and is finished there. */
+    @Test fun aTapGoogleHasStaysGooglesWhenTheDatabasesAnswerIsLostAndAStuckOneIsRepaired() {
+        val d = dir(); direct(d).orders()
+        val p = pickups(d); p.addOrReuse("9999410", TX); p.sync()
+        val id = p.latest("9999410", TX)!!.id; assertEquals("google", p.latest("9999410", TX)!!.via); assertTrue(p.latest("9999410", TX)!!.sent)
+        tapMode = "lost unsaved"; now += 60_000; pickups(d).sync()
+        assertEquals("still Google's", "google", pickups(d).latest("9999410", TX)!!.via)
+        webState[id] = "APPLIED"; now += Direct.DOWN_MS + 1; tapMode = "google decides"; pickups(d).sync()
+        assertEquals("finished at Google", "APPLIED", pickups(d).latest("9999410", TX)!!.status)
+        assertEquals("sent once", 1, google.count { it == "pickupRequest" })
+        // one already stuck by 120 (sent, Google's QUEUED, marked "db") is Google's again and finished there
+        val d2 = dir(); direct(d2).orders(); val q = pickups(d2); q.addOrReuse("9999411", TX2); q.sync()
+        val id2 = q.latest("9999411", TX2)!!.id
+        val f = File(d2, "pickup-queue.json"); val a = JSONArray(f.readText()); for (k in 0 until a.length()) a.getJSONObject(k).put("via", "db"); f.writeText(a.toString())
+        webState[id2] = "APPLIED"; now += 60_000; pickups(d2).sync()
+        assertEquals("google", pickups(d2).latest("9999411", TX2)!!.via); assertEquals("APPLIED", pickups(d2).latest("9999411", TX2)!!.status)
+        assertEquals(2, google.count { it == "pickupRequest" })
+    }
+
     @Test fun stepThreeOffOnAndBackNothingLostNothingTwiceGoogleOnlyForPickupsWhileItDecides() {
         val d = dir(); direct(d).orders()
         // off: Google decides; the tap goes to Pickups' web app, nothing else to Google

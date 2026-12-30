@@ -193,6 +193,8 @@ class Pickups(
         val todo = synchronized(this) {
             problems += housekeep(reqs, System.currentTimeMillis(), late = reads?.pickupsByDatabase() == true)
             if (reqs.any { !it.durable }) save() // storage may have recovered: retry the save first
+            // 126: a sent tap stuck as "db" with Google's QUEUED (only Google's request answers QUEUED) is Google's again
+            reqs.filter { it.sent && (it.via == "db" || it.via == "db?") && it.status == "QUEUED" }.forEach { it.via = "google"; save() }
             // Only taps already saved with their id may leave the phone.
             reqs.filter { it.durable && it.status !in FINAL }.toList()
         }
@@ -250,7 +252,10 @@ class Pickups(
         // there once. Google's own queue keeps the same id, so the tap is never counted twice.
         if (r.via == "google" && !fin) return false
         if (r.txn.isEmpty()) return fin
-        if (r.via == "" || r.via == "google") { if (!d.on() || d.down()) return fin; synchronized(this) { r.via = "db?"; save() } }
+        // 126 (found on the emulator): a tap Google already has keeps its mark while the database is asked about it. Marked "db" on a
+        // lost answer, it was neither asked at the database again nor at Google for its state, and stayed "waiting" for good.
+        val googleHas = r.sent && r.via == "google"
+        if (r.via == "" || r.via == "google") { if (!d.on() || d.down()) return fin; if (!googleHas) synchronized(this) { r.via = "db?"; save() } }
         when (val t = d.pickupTap(r.id, r.txn, r.at)) {
             is Direct.Tap.Saved -> synchronized(this) {
                 r.via = "db"; r.sent = true; if (r.sentAt == 0L) r.sentAt = System.currentTimeMillis()
@@ -258,14 +263,15 @@ class Pickups(
                 com.tailoring24.diagnostics.OperationTrace.mark("sofia_pickup_state", r.id, if (r.status in setOf("APPLIED", "ALREADY_PICKED_UP")) r.status else "unknown", 0)
                 if (r.status in DONE) confirmed += r else problems += r
             }
-            Direct.Tap.Lost -> synchronized(this) { r.via = "db" }                  // it may have it: never Google as well
+            Direct.Tap.Lost -> synchronized(this) { r.via = if (googleHas) "google" else "db" }   // it may have it: never Google as well
             // 124 (PR #38 8211849519 / 8212248933): the database's own "google decides" = it doesn't take taps (before step 3, or after
             // its way back) and doesn't have this one (035 looks first). The tap goes to Pickups' web app as before 117, also after the
             // final word, and also when it was marked "db" (its answer was lost while step 3 was on). Otherwise nobody took it, and
             // after 24 h it was never sent. A tap Google already has stays Google's: asked there for its state, never sent twice.
             Direct.Tap.GoogleDecides -> { synchronized(this) { r.via = "google"; save() }; return r.sent }
             // Any other "not saved" (no approval, not a tap, no database): as in 120. After the final word it waits here (117).
-            Direct.Tap.NotSaved -> { synchronized(this) { r.via = if (r.via == "db") "db" else if (fin) "" else "google" }; return r.via == "db" || fin }
+            Direct.Tap.NotSaved -> { if (googleHas) return true
+                synchronized(this) { r.via = if (r.via == "db") "db" else if (fin) "" else "google" }; return r.via == "db" || fin }
         }
         return true
     }
