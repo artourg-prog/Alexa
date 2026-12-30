@@ -254,7 +254,11 @@ class Pickups(
                 if (r.status in DONE) confirmed += r else problems += r
             }
             Direct.Tap.Lost -> synchronized(this) { r.via = "db" }                  // it may have it: never Google as well
-            Direct.Tap.NotSaved -> { synchronized(this) { r.via = if (r.via == "db") "db" else if (fin) "" else "google" }; return r.via == "db" || fin }
+            // 123 (PR #38 8211849519): "google decides" = the database doesn't take taps yet (before step 3). The tap goes to Pickups'
+            // web app as before 117, also after the final word; otherwise nobody took it and after 24 h it was never sent. A tap
+            // Google already has stays Google's: asked there for its state, never sent twice. No order ID or no database answer
+            // after the final word still waits here (117).
+            Direct.Tap.NotSaved -> { synchronized(this) { r.via = if (r.via == "db") "db" else "google" }; return r.via == "db" || r.sent }
         }
         return true
     }
