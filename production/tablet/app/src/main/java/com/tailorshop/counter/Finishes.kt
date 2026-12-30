@@ -65,6 +65,8 @@ class Finishes(
         val SCAN_APPLIED = setOf("ADDED", "ALREADY")
         /** 124: the reason given to a finish the database refused for good after the final word. */
         const val NOT_IN_DATABASE = "NOT_IN_DATABASE"
+        /** 128: an earlier day Google already applied, closed quietly after the final word (not shown, not waiting). */
+        const val CLOSED_EARLIER_DAY = "CLOSED_EARLIER_DAY"
         val SMS_FINAL = setOf("SENT", "FAILED", "NO_PHONE", "BAD_PHONE", "AMBIGUOUS", "NOT_FOUND", "UNSURE", "REJECTED", "HELD")   // HELD: final at both senders (a wait reads REQUESTED/QUEUED)
         /** How often one pass asks again about an entry (owner 12-27: 26645 stayed "Pending" while a pass worked through old
          *  entries for 4.5 min): a fresh one on every pass, the rest of its first day once a minute, older ones every 10 min. */
@@ -238,7 +240,8 @@ class Finishes(
     }
 
     /** 124: Google said yes, the database has no yes yet and hasn't refused it for good. */
-    private fun reAskable(i: Item) = !i.dbYes && DirectScan.answer(i.scan) == "yes" && !i.reason.startsWith(NOT_IN_DATABASE)
+    private fun reAskable(i: Item) = !i.dbYes && DirectScan.answer(i.scan) == "yes" && !i.reason.startsWith(NOT_IN_DATABASE) &&
+        i.reason != CLOSED_EARLIER_DAY
     private fun today() = java.time.LocalDate.now(java.time.ZoneId.of("America/Los_Angeles")).toString()
 
     /** 114: tells the database how many saves wait here (finishes + [more], the Picked up taps), into shop.device_state. Network: off main. */
@@ -399,8 +402,14 @@ class Finishes(
                 // once to check on the tablet, not counted as waiting (step 3's "everything at 0" stays reachable).
                 if (reAskable(i)) {
                     val day = workdayOf(i)
-                    val word = if (day != today()) "no:not today" else reads.reAsk(before)
-                    if (word == "yes") synchronized(this) {
+                    // 128 (Receipts Cloud 8212927463): an earlier day Google already applied (ADDED / ALREADY) went into the database
+                    // with Google's own day by the copy: closed quietly, logged once, not shown, not waiting. Not a problem to check.
+                    val word = if (day != today() && i.scan in SCAN_APPLIED) "quiet" else if (day != today()) "no:not today" else reads.reAsk(before)
+                    if (word == "quiet") synchronized(this) {
+                        i.reason = CLOSED_EARLIER_DAY; save()
+                        com.tailoring24.diagnostics.OperationTrace.detail("sofia_finish_earlier_day", i.scanId, "closed_quietly")
+                    }
+                    else if (word == "yes") synchronized(this) {
                         i.dbYes = true
                         if (i.scan !in SCAN_APPLIED) { i.scan = "ADDED"; i.reason = "" }
                         if (!ReportConfirmation.validDay(i.workday)) i.workday = day

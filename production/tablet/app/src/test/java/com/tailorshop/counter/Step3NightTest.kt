@@ -126,6 +126,21 @@ class Step3NightTest {
         assertFalse(got.dbYes); assertEquals("ACCEPTED", got.scan); assertTrue(got.reason.contains("refused")); assertEquals(0, f.waitingSaves())
     }
 
+    /** 128 (Receipts Cloud 8212927463): an earlier day Google applied (ADDED / ALREADY) is in the database by the copy: closed quietly. */
+    @Test fun anEarlierDayGoogleAppliedClosesQuietlyNotShownNotWaiting() {
+        for (applied in listOf("ADDED", "ALREADY")) {
+            val d = dir(); val i = googleOnly(d)
+            val q = File(d, "finish-queue.json"); val a = JSONArray(q.readText())
+            for (k in 0 until a.length()) a.getJSONObject(k).let { it.put("scan", applied); it.put("scannedAt", java.time.Instant.parse(it.getString("scannedAt")).minusSeconds(2 * 86400).toString()); it.put("createdMs", it.getLong("createdMs") - 2 * 86400_000L) }
+            q.writeText(a.toString())
+            val before = dbCalls.count { it == "shop_put_scan" }; val f = finishes(d); f.sync(); f.sync()
+            assertEquals("not asked", before, dbCalls.count { it == "shop_put_scan" })
+            val got = f.get(i.scanId)!!
+            assertEquals(Finishes.CLOSED_EARLIER_DAY, got.reason); assertFalse("never a problem to check", got.reason.startsWith(Finishes.NOT_IN_DATABASE))
+            assertEquals(applied, got.scan); assertEquals(0, f.waitingSaves()); assertEquals(emptyList<String>(), google)
+        }
+    }
+
     @Test fun aFinishFromAnEarlierDayIsNotAskedNotCountedShownToCheck() {
         val d = dir(); val i = googleOnly(d)
         // the scan was made two days ago (its time and save time from the real clock, so the saved file is made older)
