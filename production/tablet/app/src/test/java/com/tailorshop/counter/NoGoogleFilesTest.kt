@@ -18,6 +18,7 @@ class NoGoogleFilesTest {
     @get:Rule val tmp = TemporaryFolder()
     private val TX = "r-" + "a1".repeat(16)
     private var now = System.currentTimeMillis()
+    private var tick = 0L
     private var final = true
     private var up = true
     private var takesTaps = true
@@ -52,7 +53,7 @@ class NoGoogleFilesTest {
     private fun finishes(d: File) = Finishes(d, poster = ::web, clock = { now }, reads = direct(d))
     private fun pickups(d: File) = Pickups(d, poster = ::web, reads = direct(d), clock = { now })
     /** The app's own list read (TouchActivity): the database, else the sheet unless Google rests. No key file in [d]. */
-    private fun lists(d: File, f: Finishes) = ListReads({ f.ordersFromDatabase() ?: if (f.googleRests()) throw GoogleRests() else Sheets(File(d, "sheet-key.json")).readAll() }, { _, _, _ -> })
+    private fun lists(d: File, f: Finishes) = ListReads({ f.ordersFromDatabase() ?: if (f.googleRests()) throw GoogleRests() else Sheets(File(d, "sheet-key.json")).readAll() }, { _, _, _ -> }, ticks = { ++tick })   // its own clock: two reads in one millisecond would share one
     private fun later() { now += Direct.DOWN_MS + 1 }
 
     @Test fun aDeviceWithoutTheOldFilesDoesAllItsWorkAfterTheFinalWord() {

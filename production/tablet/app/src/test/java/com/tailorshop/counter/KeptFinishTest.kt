@@ -23,6 +23,7 @@ class KeptFinishTest {
     private var final = true
     private var why = "receipt"             // "" = the receipt is there: a scan is taken
     private var loseAnswer = false
+    private var sure = true                 // false = stored without a yes (Google's copy is old and a save waits somewhere)
     private var knowsKept = true            // false = the database without 118
     private var already = JSONObject()      // extra words in "already"
     private val stored = mutableSetOf<String>()
@@ -38,7 +39,7 @@ class KeptFinishTest {
                 val r = JSONObject().put("ok", true)
                 when {
                     id in stored -> { r.put("result", "already"); already.keys().forEach { r.put(it, already.get(it)) } }
-                    why.isEmpty() -> { stored += id; r.put("result", "saved").put("final", true) }
+                    why.isEmpty() -> { stored += id; r.put("result", "saved").put("final", sure) }
                     else -> r.put("result", if (knowsKept && s.optBoolean("keeps") && why in setOf("receipt", "another receipt", "shared number", "worker")) "kept" else "google").put("why", why)
                 }
                 if (loseAnswer) throw java.net.SocketTimeoutException("answer lost")
@@ -80,9 +81,17 @@ class KeptFinishTest {
 
     @Test fun alreadyWithARefusalOrWithoutAYesIsNotAYes() {
         val d = dir(); val f = open(d); val i = f.add("Ana Test", "9999603", sendSms = true)!!; stored += i.scanId
-        already = JSONObject().put("confirmed", false); f.sync(); assertEquals("", f.one(i.scanId).scan); assertEquals(1, f.waitingSaves())
+        already = JSONObject().put("confirmed", false); f.sync(); assertEquals("", f.one(i.scanId).scan); assertEquals("yes", f.one(i.scanId).kept)
         already = JSONObject().put("refused", true); f.sync(); assertEquals("", f.one(i.scanId).scan); assertTrue(Finishes.overviewProblem(f.one(i.scanId), now))
         assertEquals(emptyList<String>(), texts)
+    }
+
+    @Test fun storedWithoutAYesIsNotCalledAddedAndDoesNotBlockItself() {      // PR #38 8237582952
+        why = ""; sure = false; val d = dir(); val f = open(d); val i = f.add("Ana Test", "9999611", sendSms = true)!!; f.sync()
+        assertEquals("", f.one(i.scanId).scan); assertEquals("the database has it: not waiting here", 0, f.waitingSaves()); assertEquals(emptyList<String>(), texts)
+        assertTrue(Finishes.overviewLine(f.one(i.scanId)).startsWith("Kept in the shop database · waiting to be confirmed"))
+        val g = open(d); g.sync(); assertEquals("a bare already isn't its yes", "", g.one(i.scanId).scan)
+        already = JSONObject().put("confirmed", true); g.sync(); assertEquals("ADDED", g.one(i.scanId).scan); assertEquals("", g.one(i.scanId).kept); assertEquals(1, texts.size)
     }
 
     @Test fun aNumberInDoubtAsksForALookAtOnceAndAnUnknownWorkerWaits() {

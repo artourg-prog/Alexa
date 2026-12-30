@@ -215,7 +215,7 @@ class Direct(
                 !r.optBoolean("ok", false) -> ""
                 r.optString("result") == "saved" && r.optBoolean("final", false) -> "final"
                 r.optString("result") == "already" && r.optBoolean("refused", false) -> "no:refused"
-                r.optString("result") == "already" && r.has("confirmed") && !r.optBoolean("confirmed") -> "saved"
+                r.optString("result") == "already" && r.has("confirmed") -> if (r.optBoolean("confirmed")) "final" else "saved"
                 r.optString("result") in setOf("saved", "already") -> r.optString("result")
                 r.optString("result") == "kept" -> "kept:" + r.optString("why").ifEmpty { "receipt" }
                 // 130 (Active Orders Mac 8213990993): the database won't take it on its day ("not today": made before midnight, sent

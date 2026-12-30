@@ -54,7 +54,7 @@ class Finishes(
         // uses it). The ready text and the screen go on from it; [scan] stays Google's own answer, and Google still gets the scan.
         var dbYes: Boolean = false,
         // 135 (118): why the shop database keeps this finish instead of putting it on the day yet: "receipt", "another receipt",
-        // "shared number", "worker". "" = not kept. It is safe there and settles by itself, also with Sofia closed.
+        // "shared number", "worker"; "yes" = stored there, its yes still to come (8237582952). "" = not kept. It is safe there and settles by itself, also with Sofia closed.
         var kept: String = "",
     ) {
         fun number() = shown.ifEmpty { receipt }
@@ -77,6 +77,7 @@ class Finishes(
         private fun keptWhy(i: Item) = when (i.kept) {
             "worker" -> "waiting for the worker's name"
             "receipt" -> "waiting for the receipt"
+            "yes" -> "waiting to be confirmed"
             else -> "check the receipt number"
         }
         private fun notTakenWhy(i: Item) = when (val w = i.reason.removePrefix("$NOT_TAKEN: ")) {
@@ -175,7 +176,7 @@ class Finishes(
         /** Needs a person: refused, held, not in the master list, or an SMS that ended without being sent. */
         fun overviewProblem(i: Item, nowMs: Long = System.currentTimeMillis()): Boolean = notTaken(i) ||
             // 135: a kept one needs a look when its number is in doubt, or when nothing came for an hour (a mistyped number?)
-            isKept(i) && (i.kept !in setOf("receipt", "worker") || nowMs - i.createdMs > KEPT_LONG_MS) || i.scan == "REJECTED" || i.scan == "HELD" || receiptNotFound(i) ||
+            isKept(i) && (i.kept !in setOf("receipt", "worker", "yes") || nowMs - i.createdMs > KEPT_LONG_MS) || i.scan == "REJECTED" || i.scan == "HELD" || receiptNotFound(i) ||
             i.sendSms && i.sms in SMS_FINAL && i.sms != "SENT"
 
         fun dollars(cents: Long) = "$" + (cents / 100) + "." + (cents % 100).toString().padStart(2, '0')
@@ -418,8 +419,9 @@ class Finishes(
                     // so it counts as Google's ADDED with today's shop date, and the report check below asks the database (never the Reader).
                     // 135: "already" is the same yes: the first answer was lost on the way, or 118 settled a kept finish. Until 132 it was
                     // asked for ever, counted as waiting, and its ready text never went. Its day is the scan's own, not today's.
-                    if (i.dbYes || word == "already") synchronized(this) {
-                        if (!ReportConfirmation.validDay(i.workday)) i.workday = if (word == "already") workdayOf(i) else today()
+                    // A bare "already" about one this Sofia knows is stored without a yes isn't one: it stays kept until the database says so.
+                    if (i.dbYes || word == "already" && i.kept != "yes") synchronized(this) {
+                        if (!ReportConfirmation.validDay(i.workday)) i.workday = workdayOf(i)
                         i.dbYes = true; i.scan = "ADDED"; i.reason = ""; i.kept = ""
                         if (i.sentMs == 0L) i.sentMs = System.currentTimeMillis()
                         save()
@@ -438,7 +440,9 @@ class Finishes(
                     else {
                         // 135 (118): kept there = safe, shown so, asked again only when something happens (a push, opening, a save).
                         // Any other "no" (a voided receipt...) is only here: shown with its reason and still counted as waiting.
-                        if (word.startsWith("kept:")) synchronized(this) { i.kept = word.removePrefix("kept:"); i.reason = ""; if (i.sentMs == 0L) i.sentMs = System.currentTimeMillis() }
+                        // Stored without a yes: the database has it, so it isn't counted (a counted one keeps the database from saying yes).
+                        if (word == "saved") synchronized(this) { i.kept = "yes"; i.reason = ""; if (i.sentMs == 0L) i.sentMs = System.currentTimeMillis() }
+                        else if (word.startsWith("kept:")) synchronized(this) { i.kept = word.removePrefix("kept:"); i.reason = ""; if (i.sentMs == 0L) i.sentMs = System.currentTimeMillis() }
                         else if (word.startsWith("no:")) synchronized(this) { i.kept = ""; i.reason = "$NOT_TAKEN: ${word.removePrefix("no:")}" }
                         continue
                     }
