@@ -193,7 +193,15 @@ class Finishes(
 
     init { load() }
 
-    fun configured() = configFile.isFile || File(dir, "connection-setup.json").isFile
+    /** 135 (Art, supabase-only: PR #38 8236999007): after the final word the shop's database is enough. The old Google file (the Reader's
+     *  address and key) is needed only while Google still decides, so a new or reset device works without it. */
+    fun configured() = configFile.isFile || File(dir, "connection-setup.json").isFile || reads.on() && reads.finalHeard()
+
+    /** The Reader's address and key. After the final word nothing is sent there, so a missing or unreadable file is no obstacle (null). */
+    private fun readerConfig(): JSONObject? {
+        fun read() = ConnectionSetup.section(dir, "finish") ?: JSONObject(configFile.readText())
+        return if (reads.on() && reads.finalHeard()) runCatching { read() }.getOrNull() else read()
+    }
     /** 120: the last database call failed less than a minute ago (QueueJob asks again only then, after the final word). */
     fun databaseDown(): Boolean = reads.on() && reads.down()
     fun warning():String?=when {
@@ -356,8 +364,8 @@ class Finishes(
      *  without waiting behind older entries). Network: off the main thread. Returns the items that changed. */
     fun sync(onlyId: String? = null, shouldYield: () -> Boolean = { false }): List<Item> {
         if (!configured()) return emptyList()
-        val cfg = (ConnectionSetup.section(dir, "finish") ?: JSONObject(configFile.readText()))
-        val url = cfg.getString("url"); val secret = cfg.getString("secret")
+        val cfg = readerConfig()
+        val url = cfg?.getString("url").orEmpty(); val secret = cfg?.getString("secret").orEmpty()
         val changed = mutableListOf<Item>()
         val todo = synchronized(this) {
             if (items.any { !it.durable }) save()
@@ -533,6 +541,7 @@ class Finishes(
     // Apps Script answers a POST with a redirect to the result, which must be fetched with GET.
     private fun post(url: String, body: JSONObject): JSONObject {
         if (reads.googleRests()) throw GoogleRests()   // 119: not one request to the Reader while Google rests
+        if (url.isEmpty()) throw java.io.IOException("No Reader on this device")   // 135: the final word was taken back meanwhile: the entry waits
         // 113: after Google could not be reached, don't make every entry wait out its own 25 s for a minute; the next pass tries again.
         if (clock() < googleDownUntil) throw java.io.IOException("Google not reachable a moment ago")
         return try { SofiaTrace.post("sofia_finish_server", body) { postObserved(url, body) } }

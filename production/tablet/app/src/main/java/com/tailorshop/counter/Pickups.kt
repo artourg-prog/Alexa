@@ -131,7 +131,9 @@ class Pickups(
 
     init { load() }
 
-    fun configured() = configFile.isFile
+    /** 135: after the final word the shop's database takes the taps; the web app's file is needed only while Google decides. */
+    fun configured() = configFile.isFile || databaseEnough()
+    private fun databaseEnough() = reads?.let { it.on() && it.finalHeard() } == true
     /** 120: the last database call failed less than a minute ago (QueueJob asks again only then, after the final word). */
     fun databaseDown(): Boolean = reads?.let { it.on() && it.down() } == true
 
@@ -186,8 +188,9 @@ class Pickups(
     /** Sends what isn't sent yet and asks for the outcome of the rest. Network; call off the main thread. */
     fun sync(shouldYield: () -> Boolean = { false }): Outcome {
         if (!configured()) return Outcome(emptyList(), emptyList(), emptyList(), false)
-        val cfg = JSONObject(configFile.readText().trim())
-        val url = cfg.getString("url"); val secret = cfg.getString("secret")
+        fun read() = JSONObject(configFile.readText().trim())
+        val cfg = if (databaseEnough()) runCatching { read() }.getOrNull() else read()   // 135
+        val url = cfg?.getString("url").orEmpty(); val secret = cfg?.getString("secret").orEmpty()
         val sent = mutableListOf<Req>(); val confirmed = mutableListOf<Req>(); val problems = mutableListOf<Req>()
         fun out(denied: Boolean): Outcome { synchronized(this) { save() }; return Outcome(sent, confirmed, problems, denied) }
         val todo = synchronized(this) {
@@ -279,6 +282,7 @@ class Pickups(
     // Apps Script answers a POST with a redirect to the result, which must be fetched with GET.
     private fun post(url: String, body: JSONObject): JSONObject =
         if (reads?.pickupsRestGoogle() == true) throw GoogleRests()   // 119: not one request to Pickups' web app while Google rests
+        else if (url.isEmpty()) throw java.io.IOException("No Pickups web app on this device")   // 135: the tap waits here
         else SofiaTrace.post("sofia_pickup_server", body) { postObserved(url, body) }
 
     private fun postObserved(url: String, body: JSONObject): JSONObject {

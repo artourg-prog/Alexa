@@ -252,9 +252,12 @@ class TouchActivity : Activity() {
                 }
                 "settings" -> main.post { settings(); reply(id, JSONObject().put("ok", true)) }
                 "load" -> {
-                    if (TabletBars.applies(android.os.Build.MODEL) && !finishes.hasWorkerConfig()) {
+                    // 135: no names yet (a new device): the database's list first. Drive only before the final word, as before.
+                    val fromDrive = TabletBars.applies(android.os.Build.MODEL) && !finishes.hasWorkerConfig() && !finishes.googleRests()
+                    if (fromDrive || finishes.workers().isEmpty()) {
                         reads.execute {
-                            runCatching { Updater.tabletFinishConfig(this@TouchActivity)?.let(finishes::installTabletConfig) }
+                            if (finishes.workers().isEmpty()) runCatching { finishes.refreshDirectory() }
+                            if (fromDrive) runCatching { Updater.tabletFinishConfig(this@TouchActivity)?.let(finishes::installTabletConfig) }
                             replyWithWorkers(id)
                         }
                     } else replyWithWorkers(id)
@@ -312,8 +315,9 @@ class TouchActivity : Activity() {
         return if (!own.isFile && !File(filesDir, "connection-setup.json").isFile && tablet.isFile && TabletBars.applies(android.os.Build.MODEL)) tablet else own
     }
 
-    /** The device can't reach the list at all: no key here, or the list refuses this key. Neither is a search with no match. */
-    private fun noAccess() = lists.denied || !sheets.hasKey()
+    /** The device can't reach the list at all: the database didn't give it, and there is no key here or the sheet refuses it. Neither
+     *  is a search with no match. 135: a list the database gave is a list, with or without the old key ([ListReads.denied]). */
+    private fun noAccess() = lists.denied
 
     private val indexFresh get() = lists.indexFresh
     private val listAge get() = lists.listAge

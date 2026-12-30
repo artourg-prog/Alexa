@@ -135,8 +135,10 @@ class Direct(
     } catch (_: Exception) { emptyList() }
 
     /** Asks the database for the workers list at most every 10 minutes; keeps it only when whole. Blocking: off main. */
-    fun refreshDirectory() {
-        if (now() < directoryAfter || down()) return
+    fun refreshDirectory() = synchronized(directoryLock) { refreshDirectoryLocked() }
+    private val directoryLock = Any()   // 135: a screen that needs the first list waits for a read already on its way
+    private fun refreshDirectoryLocked() {
+        if (now() < directoryAfter && cachedWorkers().isNotEmpty() || down()) return   // 135: with no list at all, ask whenever a screen needs it
         try {
             if (!on()) return
             val p = pass() ?: return
