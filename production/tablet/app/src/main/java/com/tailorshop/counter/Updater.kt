@@ -101,14 +101,17 @@ object Updater {
 
     /** Network: call off the main thread. Returns a short plain-words result; throws [Failed] naming the step. */
     @Synchronized
-    fun checkAndInstall(ctx: Context, onProgress:(String)->Unit = {}): String {
+    fun checkAndInstall(ctx: Context, may: () -> Boolean = { true }, onProgress:(String)->Unit = {}): String {
         fun progress(message:String) { done(message);onProgress(message) }
         progress("Checking for update…")
         // The shop database's storage first; Drive (below, unchanged) when it can't give a whole, checked file.
         storage(ctx)?.let { st ->
             val file = File(ctx.cacheDir, "update.apk")
+            // 137: a file that waited for a quiet moment isn't downloaded twice
+            if (file.isFile) st.offer(installedVersion(ctx))?.let { m -> if (file.length() == m.getLong("size") && sha256(file) == m.getString("sha256"))
+                return verifyAndInstall(ctx, file, m, m.getLong("versionCode"), may, ::progress) }
             st.download(installedVersion(ctx), file) { p -> progress("Downloading update · $p%") }
-                ?.let { m -> return verifyAndInstall(ctx, file, m, m.getLong("versionCode"), ::progress) }
+                ?.let { m -> return verifyAndInstall(ctx, file, m, m.getLong("versionCode"), may, ::progress) }
             Log.d(TAG, "update: storage not used (${st.lastReason}); Drive")
         }
         if (Direct.googleRests(ctx.filesDir)) return done("No newer version in the shop's storage")   // 119: never Drive while Google rests
@@ -138,11 +141,11 @@ object Updater {
                 progress("Downloading v${m.optString("versionName")} · $percent%")
             }
         } }
-        return verifyAndInstall(ctx, apk, m, code, ::progress)
+        return verifyAndInstall(ctx, apk, m, code, may, ::progress)
     }
 
     /** The checks before an install, the same for Drive and the database's storage: size, SHA-256, same app, higher number, same key. */
-    private fun verifyAndInstall(ctx: Context, apk: File, m: JSONObject, code: Long, progress: (String) -> Unit): String {
+    private fun verifyAndInstall(ctx: Context, apk: File, m: JSONObject, code: Long, may: () -> Boolean, progress: (String) -> Unit): String {
         progress("Verifying downloaded update…")
         if (code <= installedVersion(ctx)) return done("Up to date (v${versionName(ctx)})")
         if (apk.length() != m.getLong("size") || step("verifying") { sha256(apk) } != m.getString("sha256"))
@@ -156,6 +159,7 @@ object Updater {
         val theirs = info.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet()
         if (mine.isNullOrEmpty() || mine != theirs) return done("Update failed: different signature")
 
+        if (!may()) return done("Update ready; it waits for a quiet moment")   // 137: asked right before the install, never earlier
         progress("Installing v${m.optString("versionName")}…")
         step("installing") { install(ctx, apk) }
         return done("Installing v${m.optString("versionName")}…")
@@ -269,6 +273,8 @@ object Updater {
     class Restart : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
             scheduleNight(ctx)
+            Support.SupportJob.schedule(ctx, 8_000) // 137: one look with the app closed (a report asked for, "install now")
+            if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) Support.updatedNotice(ctx)
             QueueJob.schedule(ctx, 5_000) // finish any saved work / pickup taps left from before the restart or update
             if(!ctx.getSharedPreferences("power",Context.MODE_PRIVATE).getBoolean("tapToTalk",true))
                 Wake.schedule(ctx, System.currentTimeMillis() + 3_000, 3)

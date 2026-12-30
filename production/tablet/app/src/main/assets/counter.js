@@ -45,6 +45,8 @@
   const spell = number => String(number || '').replace(/[^0-9]/g, '').split('').join(' ');
   const state = { step: 'home', flow: 'lookup', digits: '', selected: null, worker: '', workers: [], sound: true, spoken: '', matches: [], event: null, history: [], checkStartedAt: 0 };
   window.counterCanReturn = () => state.step !== 'busy' && !touchTap;
+  // 137: something chosen or typed for the report that isn't saved yet; a Find holds nothing to lose.
+  window.counterUnsaved = () => state.step === 'busy' || !!touchTap || (state.flow === 'report' && (state.step === 'keypad' ? !!state.digits : ['matches', 'workers', 'sms'].includes(state.step)));
   window.counterReply = function (id, json) {
     const request = pending.get(id); if (!request) return; pending.delete(id);
     try { const result = JSON.parse(json); result.ok ? request.resolve(result) : request.reject(new Error(result.error || 'Please try again.')); }

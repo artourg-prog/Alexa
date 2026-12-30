@@ -57,6 +57,8 @@
         </receiver>
         <service android:name=".Updater$UpdateJob" android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name=".Support$SupportJob" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".QueueJob" android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
             <activity android:name="com.tailoring24.updates.UpdateReadyActivity" android:exported="false" />

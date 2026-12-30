@@ -28,7 +28,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Trusted, bundled touch UI. Existing durable queues and API credentials stay in private app storage. */
-class TouchActivity : Activity() {
+class TouchActivity : Activity(), Support.Screen {
     private val main = Handler(Looper.getMainLooper())
     private val reads = Executors.newSingleThreadExecutor()
     private val writes = Executors.newSingleThreadExecutor()   // queue sync (network)
@@ -102,8 +102,8 @@ class TouchActivity : Activity() {
     private fun news(what: String) {
         when (what) {
             "lost" -> if (resumed && !destroyed) { main.removeCallbacks(reopen); main.postDelayed(reopen, reconnectMs); reconnectMs = minOf(300_000L, reconnectMs * 2) }
-            "updates" -> com.tailoring24.updates.UpdateAvailability.pushed(applicationContext)
-            else -> { if (what == "joined") reconnectMs = 5_000L; main.removeCallbacks(pushedRead); main.postDelayed(pushedRead, 1_500) }
+            "updates" -> { Support.look(this, pushed = true); com.tailoring24.updates.UpdateAvailability.pushed(applicationContext) }
+            else -> { if (what == "joined") { reconnectMs = 5_000L; Support.look(this, pushed = false) }; main.removeCallbacks(pushedRead); main.postDelayed(pushedRead, 1_500) }
         }
     }
 
@@ -174,8 +174,13 @@ class TouchActivity : Activity() {
     }
 
     override fun onUserInteraction() {
-        super.onUserInteraction()
+        super.onUserInteraction(); Support.touched()
         restartBoardIdle()
+    }
+
+    /** 137: "install now" asks the page first; a page that can't answer counts as unsaved. */
+    override fun unsaved(answer: (Boolean) -> Unit) {
+        if (destroyed) answer(false) else web.evaluateJavascript("window.counterUnsaved ? window.counterUnsaved() : true") { answer(it != "false") }
     }
 
     @Suppress("DEPRECATION")
@@ -217,6 +222,7 @@ class TouchActivity : Activity() {
         main.removeCallbacks(reopen); main.removeCallbacks(pushedRead); signal.close()
         // Unfinished saved work / pickup taps keep going in the background (screen off, app closed, restart).
         if (QueueJob.unfinished(finishes, pickups)) QueueJob.schedule(this)
+        Support.hidden(this); Support.left(this)
         super.onPause()
     }
 
@@ -273,11 +279,11 @@ class TouchActivity : Activity() {
                     try { reopen(id, body.optString("last4"), body.optString("receipt"), body.optString("txn"), body.optString("total"), body.optString("shown"), asked) }
                     catch (_: Exception) { reply(id, error("Orders unavailable. Check the connection and try again.")) }
                 } }
-                "save", "pickup" -> saves.execute {
+                "save", "pickup" -> saves.execute { Support.saving {
                     try {
                         if (action == "save") saveWork(id, body) else savePickup(id, body.optString("number"), body.optString("txn"))
                     } catch (_: Exception) { reply(id, error("Could not save. Please try again.")) }
-                }
+                } }
                 "status" -> {
                     val event = finishes.get(body.optString("id"))
                     // The screen is waiting on this entry (asked every 2 s): check it again right away, not on the 5 s tick.

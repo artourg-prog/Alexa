@@ -22,8 +22,8 @@ class SofiaApp : Application() {
             }
             override fun onActivityCreated(a: Activity, b: Bundle?) { }
             override fun onActivityStarted(a: Activity) { }
-            override fun onActivityResumed(a: Activity) { }
-            override fun onActivityPaused(a: Activity) { }
+            override fun onActivityResumed(a: Activity) { Support.shown(a) }
+            override fun onActivityPaused(a: Activity) { Support.hidden(a) }
             override fun onActivitySaveInstanceState(a: Activity, b: Bundle) { }
             override fun onActivityDestroyed(a: Activity) { }
         })

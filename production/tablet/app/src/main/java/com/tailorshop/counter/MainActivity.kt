@@ -47,7 +47,7 @@ class MainActivity:Activity() {
     private val updates=Executors.newSingleThreadExecutor()
     private var updateDialog:AlertDialog?=null
     private var updateChecking=false
-    private var updateCheck:(android.content.Context,(String)->Unit)->String = { context,progress -> Updater.checkAndInstall(context,progress) }
+    private var updateCheck:(android.content.Context,(String)->Unit)->String = { context,progress -> Updater.checkAndInstall(context,onProgress=progress) }
     private val semantics=Executors.newSingleThreadExecutor()
     private val weatherReads=Executors.newSingleThreadExecutor()
     private lateinit var clockFace:DayClockView
