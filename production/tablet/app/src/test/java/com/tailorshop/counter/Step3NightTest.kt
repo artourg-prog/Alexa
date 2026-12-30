@@ -1,0 +1,148 @@
+package com.tailorshop.counter
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/**
+ * 124, the one build for the step 3 night (PR #38 8211930629, 8212274422). Made-up data only. The final word is on, MASTER's
+ * pause off; step 3 = the database decides Picked up taps.
+ *  1. A finish Google answered while the database was away is asked there again with the same scanId, and counted as waiting.
+ *  2. Never Google after the final word, except Pickups' web app while the database says "google decides".
+ *  3. A tap is never dropped after 24 hours once the database decides.
+ *  4. Active Orders Mac's cure (8212248933): a tap marked "db" goes to Google on the database's own "google decides", only then.
+ */
+class Step3NightTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val TX = "r-" + "a1".repeat(16)
+    private val TX2 = "r-" + "b2".repeat(16)
+    private var now = System.currentTimeMillis()
+    private var databaseUp = true
+    private var tapMode = "google decides"           // google decides | decides | lost (saved, answer lost) | unknown device
+    private val dbScans = mutableMapOf<String, String>()   // scanId -> google answer it was told
+    private val stored = mutableSetOf<String>()             // tap op ids the database holds
+    private val dbCalls = mutableListOf<String>()
+    private val google = mutableListOf<String>()
+    private val webState = mutableMapOf<String, String>()
+    private val wire: (String, JSONObject) -> String = { fn, b ->
+        dbCalls += fn
+        if (!databaseUp) throw java.net.ConnectException("the database doesn't answer")
+        when (fn) {
+            "shop_sofia_orders" -> JSONObject().put("ok", true).put("as_of", now).put("snap", "s$now").put("final", true).put("paused", false)
+                .put("orders", JSONArray()).toString()
+            "shop_put_scan" -> { val s = b.getJSONObject("p_scan"); val id = s.getString("scanId")
+                val had = id in dbScans; dbScans[id] = s.optString("google")
+                JSONObject().put("ok", true).put("result", if (had) "already" else "saved").put("final", true).toString() }
+            "shop_ready_request" -> JSONObject().put("ok", true).put("requestId", b.getJSONObject("p_request").getString("requestId")).put("state", "QUEUED").put("reason", "").toString()
+            "shop_report_state" -> JSONObject().put("ok", true).put("number", b.optString("p_number")).put("several", false).put("records", JSONArray()).toString()
+            "shop_pickup_tap" -> { val op = b.getJSONObject("p_tap").getString("opId")
+                when {
+                    op in stored -> JSONObject().put("ok", true).put("opId", op).put("result", "PICKED_UP").toString()   // 035: stored first
+                    tapMode == "google decides" -> JSONObject().put("ok", false).put("error", "google decides").toString()
+                    tapMode == "unknown device" -> JSONObject().put("ok", false).put("error", "unknown device").toString()
+                    tapMode == "lost" -> { stored += op; throw java.net.SocketTimeoutException("answer lost") }
+                    tapMode == "lost unsaved" -> throw java.net.SocketTimeoutException("no answer, nothing saved")
+                    else -> { stored += op; JSONObject().put("ok", true).put("opId", op).put("result", if (webState[op] == "APPLIED") "ALREADY" else "PICKED_UP").toString() }
+                } }
+            else -> throw java.io.IOException("HTTP 404")
+        }
+    }
+    private fun web(url: String, b: JSONObject): JSONObject {
+        google += b.getString("mode")
+        return when (b.getString("mode")) {
+            "pickupRequest" -> { webState.putIfAbsent(b.getString("requestId"), "QUEUED"); JSONObject().put("result", "QUEUED") }
+            "pickupStatus" -> JSONObject().put("states", JSONObject().also { s -> b.getJSONArray("requestIds").let { a -> for (k in 0 until a.length()) webState[a.getString(k)]?.let { s.put(a.getString(k), it) } } })
+            "addScan" -> JSONObject().put("ok", true).put("status", "ACCEPTED").put("txId", TX)
+            else -> JSONObject().put("ok", true)
+        }
+    }
+    private fun dir(): File = tmp.newFolder().also {
+        val url = "https://script.google.com/macros/s/made-up/exec"
+        File(it, "finish-config.json").writeText(JSONObject().put("url", url).put("secret", "x").put("workers", JSONArray().put("Andrei")).toString())
+        File(it, "pickup-config.json").writeText(JSONObject().put("url", url).put("secret", "x").toString())
+    }
+    private fun direct(d: File) = Direct(d, wire = wire, pass = { "a".repeat(64) }, now = { now })
+    private fun finishes(d: File) = Finishes(d, poster = ::web, clock = { now }, reads = direct(d))
+    private fun pickups(d: File) = Pickups(d, poster = ::web, reads = direct(d), clock = { now })
+
+    /** A tap's time comes from the real clock: make the saved ones older, as after a day. */
+    private fun age(d: File, ms: Long) {
+        val f = File(d, "pickup-queue.json"); val a = JSONArray(f.readText())
+        for (k in 0 until a.length()) a.getJSONObject(k).let { it.put("at", it.getLong("at") - ms) }
+        f.writeText(a.toString())
+    }
+
+    @Test fun aFinishOnlyGoogleHadIsAskedAtTheDatabaseOnceAfterTheFinalWordAndCountedUntilThen() {
+        val d = dir()
+        // before the final word (109 says final: false): Google answers ACCEPTED, the database is away at that moment
+        File(d, Direct.FINAL_FILE).writeText("false"); databaseUp = false
+        val f = finishes(d); val i = f.add("Andrei", "9999401", sendSms = false)!!; f.sync()
+        assertEquals("ACCEPTED", f.get(i.scanId)!!.scan); assertFalse(f.get(i.scanId)!!.dbYes); assertTrue(google.contains("addScan"))
+        assertEquals("before the final word: as in 120, Google's answer counts", 0, f.waitingSaves())
+        // the final word; the database is still away: counted as waiting, nothing to Google
+        File(d, Direct.FINAL_FILE).writeText("true"); google.clear(); now += Direct.DOWN_MS + 1
+        val g = finishes(d); g.sync()
+        assertEquals("waiting while the database lacks it", 1, g.waitingSaves()); assertEquals(emptyList<String>(), google)
+        // the database answers: asked with the same scanId and Google's answer, once; its yes ends it
+        databaseUp = true; now += Direct.DOWN_MS + 1; val h = finishes(d); h.sync()
+        assertEquals("yes", dbScans[i.scanId]); assertTrue(h.get(i.scanId)!!.dbYes); assertEquals("ADDED", h.get(i.scanId)!!.scan)
+        assertTrue(ReportConfirmation.validDay(h.get(i.scanId)!!.workday)); assertEquals(0, h.waitingSaves())
+        val asked = dbCalls.count { it == "shop_put_scan" }; now += 60_000; finishes(d).sync()
+        assertEquals("never asked again", asked, dbCalls.count { it == "shop_put_scan" })
+        assertEquals(emptyList<String>(), google)
+    }
+
+    @Test fun aDbMarkedTapGoesToGoogleOnTheDatabasesOwnGoogleDecidesOnly() {
+        val d = dir(); direct(d).orders()
+        // step 3 on, both answers lost: 9999402 the database stored, 9999403 it never did. Both are marked "db".
+        tapMode = "lost"; pickups(d).let { it.addOrReuse("9999402", TX); it.sync() }
+        tapMode = "lost unsaved"; now += Direct.DOWN_MS + 1; pickups(d).let { it.addOrReuse("9999403", TX2); it.sync() }
+        assertEquals("db", pickups(d).latest("9999402", TX)!!.via); assertEquals("db", pickups(d).latest("9999403", TX2)!!.via)
+        // any other "not saved" keeps "db": never Google as well
+        tapMode = "unknown device"; now += Direct.DOWN_MS + 1; pickups(d).sync()
+        assertEquals("db", pickups(d).latest("9999403", TX2)!!.via); assertEquals(emptyList<String>(), google)
+        // the way back: "google decides". 9999402 is stored, so the database closes it; 9999403 goes to Google, once
+        tapMode = "google decides"; now += Direct.DOWN_MS + 1; val r = pickups(d); r.sync()
+        assertEquals("APPLIED", r.latest("9999402", TX)!!.status); assertEquals("db", r.latest("9999402", TX)!!.via)
+        val t = r.latest("9999403", TX2)!!
+        assertEquals("google", t.via); assertTrue(t.sent); assertEquals(1, google.count { it == "pickupRequest" })
+        now += 60_000; pickups(d).sync(); assertEquals("never twice", 1, google.count { it == "pickupRequest" })
+    }
+
+    @Test fun stepThreeOffOnAndBackNothingLostNothingTwiceGoogleOnlyForPickupsWhileItDecides() {
+        val d = dir(); direct(d).orders()
+        // off: Google decides; the tap goes to Pickups' web app, nothing else to Google
+        val p = pickups(d); p.addOrReuse("9999404", TX); p.sync()
+        assertEquals("google", p.latest("9999404", TX)!!.via); assertFalse(Direct.pickupsByDatabase(d))
+        // on: the next tap is the database's; the Google one is asked there with its own id, closed
+        tapMode = "decides"; now += 60_000; val q = pickups(d); q.addOrReuse("9999405", TX2); q.sync()
+        assertTrue(Direct.pickupsByDatabase(d)); assertTrue(Direct.pickupsRestGoogle(d))
+        assertEquals("APPLIED", q.latest("9999404", TX)!!.status); assertEquals("APPLIED", q.latest("9999405", TX2)!!.status)
+        val g = google.size; now += 60_000; pickups(d).sync(); assertEquals("Google rests for pickups now", g, google.size)
+        // back: "google decides" again; Pickups' web app is used again for a new tap
+        tapMode = "google decides"; now += 60_000; val r = pickups(d); r.addOrReuse("9999406", TX); r.sync()
+        assertFalse(Direct.pickupsByDatabase(d)); assertTrue(r.latest("9999406", TX)!!.sent); assertEquals("google", r.latest("9999406", TX)!!.via)
+        assertEquals("each tap to Pickups' web app once", 2, google.count { it == "pickupRequest" })
+        assertEquals("only Pickups' web app: $google", emptySet<String>(), google.toSet() - setOf("pickupRequest", "pickupStatus"))
+    }
+
+    @Test fun aTapTheDatabaseCouldNotTakeForADayIsSentOnceItDecidesNeverDropped() {
+        val d = dir(); direct(d).orders(); databaseUp = false
+        val p = pickups(d); p.addOrReuse("9999407", TX); p.sync()            // the database away all day
+        assertFalse(p.latest("9999407", TX)!!.sent); age(d, 25 * 3600_000L)
+        val set = pickups(d); set.sync()
+        assertEquals("set aside by the phone after 24 h, as in 120", "NEEDS_CHECK", set.latest("9999407", TX)!!.status)
+        // step 3 on: once the database has decided one tap, the one set aside is sent there and closed
+        databaseUp = true; tapMode = "decides"; now = System.currentTimeMillis()
+        val q = pickups(d); q.addOrReuse("9999408", TX2); q.sync(); pickups(d).sync()
+        val r = pickups(d).latest("9999407", TX)!!
+        assertEquals("APPLIED", r.status); assertEquals("db", r.via)
+        assertEquals(emptyList<String>(), google)
+    }
+}

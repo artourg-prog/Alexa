@@ -29,7 +29,17 @@ class Direct(
         const val FINAL_FILE = "final-word.txt"
         const val RESTS_FILE = "google-rests.txt"
         /** 119 (database 106): Google rests on this device: MASTER's pause, as last heard on an order-list read. File only; any thread. */
-        fun googleRests(dir: File): Boolean = File(dir, RESTS_FILE).let { it.isFile && it.readText().trim() == "true" }
+        fun pauseHeard(dir: File): Boolean = File(dir, RESTS_FILE).let { it.isFile && it.readText().trim() == "true" }
+        /** 122 (Google list line 5, PR #38 8211547075 / 8211552493): Google also rests after the final word, so Sofia asks the database
+         *  or shows its saved list, never Google (sign-in, Sheets, Reader findReceipt / receiptReportStatus, Pickups' web app, Drive),
+         *  also when the database is slow or doesn't answer. Before the final word only MASTER's pause rests it, as in 119. */
+        fun googleRests(dir: File): Boolean = pauseHeard(dir) || finalHeard(dir)
+        const val PICKUPS_FILE = "pickups-database.txt"
+        /** 124: the database took a Picked up tap itself (step 3 on), as last heard; "google decides" turns it back. File only. */
+        fun pickupsByDatabase(dir: File): Boolean = File(dir, PICKUPS_FILE).let { it.isFile && it.readText().trim() == "true" }
+        /** 124 (PR #38 8211930629): Pickups' web app rests under MASTER's pause, or after the final word once the database decides
+         *  pickups. Until then a tap the database leaves to Google goes there (123), also after the final word. */
+        fun pickupsRestGoogle(dir: File): Boolean = pauseHeard(dir) || finalHeard(dir) && pickupsByDatabase(dir)
         /** 120: the final word, as last heard on an order-list read. File only; any thread (SwitchDay). */
         fun finalHeard(dir: File): Boolean = File(dir, FINAL_FILE).let { it.isFile && it.readText().trim() == "true" }
         const val STATE_EVERY_MS = 120_000L     // "still here" with the same count, as Receipts' DirectNotes            // a finish save never waits long for the database before the Reader
@@ -151,10 +161,12 @@ class Direct(
      * no sheet read, no Reader, no Pickups web app, no Drive. Only a list answer saying "paused": false turns it back.
      */
     fun googleRests(): Boolean = googleRests(dir)
+    fun pickupsByDatabase(): Boolean = pickupsByDatabase(dir)
+    fun pickupsRestGoogle(): Boolean = pickupsRestGoogle(dir)
     private fun heard(r: JSONObject) {
         if (!r.optBoolean("ok", false)) return
         if (r.has("final") && !r.isNull("final")) keep(FINAL_FILE, r.optBoolean("final", false), finalHeard())
-        if (r.has("paused") && !r.isNull("paused")) keep(RESTS_FILE, r.optBoolean("paused", false), googleRests())
+        if (r.has("paused") && !r.isNull("paused")) keep(RESTS_FILE, r.optBoolean("paused", false), pauseHeard(dir))
     }
     private fun keep(name: String, v: Boolean, was: Boolean) {
         if (v != was) File(dir, name).let { f -> File(dir, "$name.tmp").apply { writeText(v.toString()); renameTo(f) } }
@@ -206,6 +218,9 @@ class Direct(
     sealed class Tap {
         data class Saved(val result: String, val mark: JSONObject?) : Tap()
         object NotSaved : Tap()
+        /** 124 (PR #38 8212248933, Active Orders Mac's cure): the database's own "google decides". 035 looks for the stored tap first,
+         *  so this proves the database doesn't have it: a tap marked "db" may go to Google on this answer, and only on this one. */
+        object GoogleDecides : Tap()
         object Lost : Tap()
     }
     private val TAP_NOTHING_SAVED = setOf("unknown device", "waiting for approval", "not a tap", "google decides")
@@ -222,11 +237,13 @@ class Direct(
         }
         val r = try { JSONObject(raw) } catch (_: Exception) { return Tap.Lost }
         if (!r.optBoolean("ok", false)) return when (r.optString("error")) {
+            "google decides" -> { keep(PICKUPS_FILE, false, pickupsByDatabase()); Tap.GoogleDecides }
             in TAP_NOTHING_SAVED -> Tap.NotSaved
             "operation already used" -> Tap.Saved("BAD_REQUEST", null)   // our id names another tap: nothing saved, a person checks
             else -> Tap.Lost
         }
         if (r.optString("opId") != opId) return Tap.Lost
+        keep(PICKUPS_FILE, true, pickupsByDatabase())   // 124: the database decides pickups now
         return Tap.Saved(r.optString("result").trim().uppercase(), r.optJSONObject("mark"))
     }
 
@@ -289,4 +306,4 @@ class Direct(
 }
 
 /** 119: thrown before any request to Google while it rests (106): callers treat it as Google not reachable, so nothing is lost. */
-class GoogleRests : java.io.IOException("Google rests: the shop's database decides (MASTER paused)")
+class GoogleRests : java.io.IOException("Google rests: the shop's database decides (MASTER paused or the final word)")

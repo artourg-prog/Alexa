@@ -230,7 +230,10 @@ class Finishes(
 
     /** 114: finishes the shop database doesn't have a final word on yet: neither its yes (019) nor Google's answer. Counted on the
      *  careful side: one not yet saved here counts too. */
-    @Synchronized fun waitingSaves(): Int = items.count { (it.scan == "" || it.scan == "UNKNOWN") && !it.dbYes }
+    @Synchronized fun waitingSaves(): Int {
+        val fin = reads.finalHeard()   // 124: after the final word, one only Google has (no database yes yet) is waiting too
+        return items.count { !it.dbYes && (it.scan == "" || it.scan == "UNKNOWN" || fin && it.scan !in setOf("REJECTED", "HELD")) }
+    }
 
     /** 114: tells the database how many saves wait here (finishes + [more], the Picked up taps), into shop.device_state. Network: off main. */
     fun reportWaiting(version: String, more: Int): Boolean = reads.deviceState(version, waitingSaves() + more)
@@ -381,7 +384,19 @@ class Finishes(
                 }
                 }
             } else if (reads.finalHeard()) {
-                // 117: no scanStatus at Google after the final word
+                // 117: no scanStatus at Google after the final word.
+                // 124 (PR #38 8211924395 / 8211930629): Google answered before the final word, but the database's copy was lost (it was
+                // away at that moment and the shadow copy has no retry). Asked there once more with the same scanId, Google's answer
+                // passed on. Its yes ("final", or it already has this scan) ends it here: applied, so the report check below runs.
+                if (!i.dbYes && i.scan !in setOf("REJECTED", "HELD")) {
+                    val word = reads.putScan(before, DirectScan.answer(i.scan))
+                    if (word == "final" || word == "already") synchronized(this) {
+                        i.dbYes = true
+                        if (i.scan !in SCAN_APPLIED) { i.scan = "ADDED"; i.reason = "" }
+                        if (!ReportConfirmation.validDay(i.workday)) i.workday = workdayOf(i)
+                        save()
+                    }
+                }
             } else if (i.scan !in SCAN_FINAL || reportPending(i) && !ReportConfirmation.validDay(i.workday)) {
                 val r = post(url, JSONObject().put("secret", secret).put("mode", "scanStatus").put("scanId", i.scanId))
                 if (r.optBoolean("ok", true)) synchronized(this) { applyScan(i, r) }
@@ -445,6 +460,14 @@ class Finishes(
         }
         synchronized(this) { save() }
         return changed
+    }
+
+    /** 124: the shop day of the scan itself (Los Angeles), for a scan the database confirms later; today if it can't be read. */
+    private fun workdayOf(i: Item): String {
+        val la = java.time.ZoneId.of("America/Los_Angeles")
+        return runCatching { java.time.OffsetDateTime.parse(i.scannedAt).atZoneSameInstant(la).toLocalDate().toString() }
+            .recoverCatching { java.time.Instant.parse(i.scannedAt).atZone(la).toLocalDate().toString() }
+            .getOrElse { java.time.LocalDate.now(la).toString() }
     }
 
     private fun applyScan(i: Item, r: JSONObject) {

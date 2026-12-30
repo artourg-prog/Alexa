@@ -80,8 +80,13 @@ class Pickups(
          * Once a minute: a tap that never reached the server within 24 h becomes NEEDS_CHECK (never sent late,
          * never dropped); only settled or person-checked records older than 24 h are removed. Returns the new NEEDS_CHECKs.
          */
-        fun housekeep(reqs: MutableList<Req>, now: Long): List<Req> {
-            val flagged = reqs.filter { !it.sent && it.status !in FINAL && now - it.at > DAY_MS }
+        fun housekeep(reqs: MutableList<Req>, now: Long, late: Boolean = false): List<Req> {
+            // 124 (PR #38 8211930629): once the database decides pickups, it judges a late tap itself (ALREADY_PICKED_UP, never twice),
+            // so a tap bound to its order is never left behind for its age: one the phone set aside after 24 h is sent there now.
+            // (An unsent NEEDS_CHECK is only ever the phone's own: Google's pickupRequest answers QUEUED or BAD_REQUEST.) A tap without
+            // an order ID can't go to the database and is still set aside after 24 h.
+            if (late) reqs.filter { !it.sent && it.status == "NEEDS_CHECK" && it.txn.isNotEmpty() }.forEach { it.status = "" }
+            val flagged = reqs.filter { !it.sent && it.status !in FINAL && now - it.at > DAY_MS && !(late && it.txn.isNotEmpty()) }
             flagged.forEach { it.status = "NEEDS_CHECK" }
             reqs.removeAll { now - it.at > DAY_MS && (it.status in DONE || (it.resolved && it.status in FINAL)) }
             return flagged
@@ -186,7 +191,7 @@ class Pickups(
         val sent = mutableListOf<Req>(); val confirmed = mutableListOf<Req>(); val problems = mutableListOf<Req>()
         fun out(denied: Boolean): Outcome { synchronized(this) { save() }; return Outcome(sent, confirmed, problems, denied) }
         val todo = synchronized(this) {
-            problems += housekeep(reqs, System.currentTimeMillis())
+            problems += housekeep(reqs, System.currentTimeMillis(), late = reads?.pickupsByDatabase() == true)
             if (reqs.any { !it.durable }) save() // storage may have recovered: retry the save first
             // Only taps already saved with their id may leave the phone.
             reqs.filter { it.durable && it.status !in FINAL }.toList()
@@ -254,6 +259,12 @@ class Pickups(
                 if (r.status in DONE) confirmed += r else problems += r
             }
             Direct.Tap.Lost -> synchronized(this) { r.via = "db" }                  // it may have it: never Google as well
+            // 124 (PR #38 8211849519 / 8212248933): the database's own "google decides" = it doesn't take taps (before step 3, or after
+            // its way back) and doesn't have this one (035 looks first). The tap goes to Pickups' web app as before 117, also after the
+            // final word, and also when it was marked "db" (its answer was lost while step 3 was on). Otherwise nobody took it, and
+            // after 24 h it was never sent. A tap Google already has stays Google's: asked there for its state, never sent twice.
+            Direct.Tap.GoogleDecides -> { synchronized(this) { r.via = "google"; save() }; return r.sent }
+            // Any other "not saved" (no approval, not a tap, no database): as in 120. After the final word it waits here (117).
             Direct.Tap.NotSaved -> { synchronized(this) { r.via = if (r.via == "db") "db" else if (fin) "" else "google" }; return r.via == "db" || fin }
         }
         return true
@@ -261,7 +272,7 @@ class Pickups(
 
     // Apps Script answers a POST with a redirect to the result, which must be fetched with GET.
     private fun post(url: String, body: JSONObject): JSONObject =
-        if (reads?.googleRests() == true) throw GoogleRests()   // 119: not one request to Pickups' web app while Google rests
+        if (reads?.pickupsRestGoogle() == true) throw GoogleRests()   // 119: not one request to Pickups' web app while Google rests
         else SofiaTrace.post("sofia_pickup_server", body) { postObserved(url, body) }
 
     private fun postObserved(url: String, body: JSONObject): JSONObject {

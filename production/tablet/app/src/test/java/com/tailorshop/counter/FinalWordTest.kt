@@ -96,17 +96,19 @@ class FinalWordTest {
         assertEquals("db", f.get(i.scanId)!!.smsVia); assertTrue(google.isEmpty())
     }
 
-    @Test fun aPickedUpTapWaitsForTheDatabaseNeverGoogle() {
+    /** 124 (PR #38 8211849519 / 8211930629): a tap the database leaves to Google goes there, also after the final word (117 kept it
+     *  here for good); a tap without an order ID still waits. Once the database decides pickups, Google rests for them. */
+    @Test fun aPickedUpTapTheDatabaseLeavesToGoogleGoesThereUntilTheDatabaseDecides() {
         val d = dir(); direct(d).orders(); tapAnswer = "google decides"
         val p = Pickups(d, poster = ::post, reads = direct(d), clock = { now })
         p.addOrReuse("9999002", TX); p.sync()
-        assertEquals("", p.latest("9999002", TX)!!.via); assertFalse(p.latest("9999002", TX)!!.sent)
-        p.addOrReuse("9999003"); p.sync()                                     // no order ID: waits too
-        down = true; now += 1; p.sync()
-        assertTrue("Google was asked: $google", google.isEmpty())
-        down = false; tapAnswer = "PICKED_UP"; now += Direct.DOWN_MS + 1; p.sync()
-        assertEquals("APPLIED", p.latest("9999002", TX)!!.status)
-        assertTrue(google.isEmpty())
+        assertEquals("google", p.latest("9999002", TX)!!.via); assertTrue(google.contains("pickupRequest"))
+        p.addOrReuse("9999003"); p.sync()                                     // no order ID: waits (117)
+        assertEquals("", p.latest("9999003")!!.via); assertFalse(p.latest("9999003")!!.sent)
+        tapAnswer = "PICKED_UP"; now += Direct.DOWN_MS + 1; p.sync()          // step 3: the database decides
+        assertEquals("APPLIED", p.latest("9999002", TX)!!.status); assertEquals("db", p.latest("9999002", TX)!!.via)
+        val asked = google.size; now += 60_000; p.sync(); p.sync()
+        assertEquals("Google rests for pickups once the database decides: $google", asked, google.size)
     }
 
     @Test fun beforeTheFinalWordEverythingIsAsBefore() {
