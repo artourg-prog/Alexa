@@ -85,6 +85,7 @@ object Updater {
     /** Read only the channel manifest; no APK download, install, or business action. */
     fun peekUpdate(ctx: Context): com.tailoring24.updates.UpdateAvailability.Offer? {
         storage(ctx)?.offer(installedVersion(ctx))?.let { return com.tailoring24.updates.UpdateAvailability.Offer(it.getLong("versionCode"), it.optString("versionName")) }
+        if (Direct.googleRests(ctx.filesDir)) return null   // 119: storage only while Google rests
         val tablet = TabletBars.applies(android.os.Build.MODEL)
         val folder = if (tablet) tabletFolderId(ctx) else folderId(ctx)
         val keyFile = File(ctx.filesDir, if (tablet) "update-key.json" else "sheet-key.json")
@@ -110,6 +111,7 @@ object Updater {
                 ?.let { m -> return verifyAndInstall(ctx, file, m, m.getLong("versionCode"), ::progress) }
             Log.d(TAG, "update: storage not used (${st.lastReason}); Drive")
         }
+        if (Direct.googleRests(ctx.filesDir)) return done("No newer version in the shop's storage")   // 119: never Drive while Google rests
         val tablet = TabletBars.applies(android.os.Build.MODEL)
         val folder = step("update channel setting") { if (tablet) tabletFolderId(ctx) else folderId(ctx) }
         val keyFile = File(ctx.filesDir, if (tablet) "update-key.json" else "sheet-key.json")
@@ -164,6 +166,7 @@ object Updater {
 
     /** Private service configuration travels through the same authenticated read-only channel. */
     fun intentConfig(ctx:Context):JSONObject? {
+        if (Direct.googleRests(ctx.filesDir)) return null   // 119: the kept copy stays in use
         val bearer="Bearer ${GoogleAuth(File(ctx.filesDir,"sheet-key.json"),SCOPE).accessToken()}"
         val id=findFile(bearer,folderId(ctx),"intent-config.json") ?: return null
         val bytes=download(bearer,id)
@@ -172,6 +175,7 @@ object Updater {
     }
 
     fun tabletFinishConfig(ctx: Context): JSONObject? {
+        if (Direct.googleRests(ctx.filesDir)) return null   // 119: never Drive while Google rests
         val folder = tabletFolderId(ctx)
         val bearer = "Bearer ${GoogleAuth(File(ctx.filesDir, "update-key.json"), SCOPE).accessToken()}"
         val id = findFile(bearer, folder, "tablet-finish-config.json") ?: return null

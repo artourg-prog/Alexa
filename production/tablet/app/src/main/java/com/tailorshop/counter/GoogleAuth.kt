@@ -47,6 +47,8 @@ class GoogleAuth(private val keyFile: File, private val scope: String) {
     fun hasKey() = keyFile.isFile || (keyFile.name == "sheet-key.json" && File(keyFile.parentFile, "connection-setup.json").isFile)
 
     fun accessToken(): String {
+        // 119: while Google rests (106, MASTER paused) no sign-in, so no sheet read and no Drive: nothing reaches Google from here
+        keyFile.parentFile?.let { if (Direct.googleRests(it)) throw GoogleRests() }
         val now = System.currentTimeMillis() / 1000
         token?.let { if (now < tokenExpires - 60) return it }
         if (!hasKey()) throw KeyMissing()

@@ -110,7 +110,8 @@ class TouchActivity : Activity() {
         super.onCreate(state)
         finishes = Queues.finishes(this); pickups = Queues.pickups(this); findLog = Queues.findLog(this)
         sheets = Sheets(orderKey()); cache = OrderCache(filesDir)
-        lists = ListReads({ finishes.ordersFromDatabase() ?: sheets.readAll() }, cache::save) // 109: the database first, Google when it can't say
+        // 109: the database first, Google when it can't say. 119: while Google rests, the last copy (marked offline) instead of the sheet.
+        lists = ListReads({ finishes.ordersFromDatabase() ?: if (finishes.googleRests()) throw GoogleRests() else sheets.readAll() }, cache::save)
         cache.load()?.let { snapshot -> runCatching { lists.restore(snapshot.rows, snapshot.at, snapshot.asOf) } }
         web = WebView(this)
         web.settings.apply {

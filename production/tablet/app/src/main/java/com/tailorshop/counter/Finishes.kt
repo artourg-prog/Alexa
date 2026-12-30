@@ -463,6 +463,7 @@ class Finishes(
 
     // Apps Script answers a POST with a redirect to the result, which must be fetched with GET.
     private fun post(url: String, body: JSONObject): JSONObject {
+        if (reads.googleRests()) throw GoogleRests()   // 119: not one request to the Reader while Google rests
         // 113: after Google could not be reached, don't make every entry wait out its own 25 s for a minute; the next pass tries again.
         if (clock() < googleDownUntil) throw java.io.IOException("Google not reachable a moment ago")
         return try { SofiaTrace.post("sofia_finish_server", body) { postObserved(url, body) } }
@@ -493,7 +494,8 @@ class Finishes(
 
     /** Read-only: the live receipts behind a number (database first, then Reader findReceipt), for binding a NEW online submission before its
      *  first addScan. Any failure → Resolution(false): the event is saved unbound, exactly as before. Network: off main. */
-    fun resolve(number: String): Resolution = reads.resolve(number) ?: resolveByReader(number)
+    fun resolve(number: String): Resolution = reads.resolve(number) ?: if (reads.googleRests()) Resolution(false) else resolveByReader(number)
+    fun googleRests(): Boolean = reads.googleRests()
 
     private fun resolveByReader(number: String): Resolution = try {
         if (!configured()) Resolution(false) else {

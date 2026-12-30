@@ -254,7 +254,8 @@ class Pickups(
 
     // Apps Script answers a POST with a redirect to the result, which must be fetched with GET.
     private fun post(url: String, body: JSONObject): JSONObject =
-        SofiaTrace.post("sofia_pickup_server", body) { postObserved(url, body) }
+        if (reads?.googleRests() == true) throw GoogleRests()   // 119: not one request to Pickups' web app while Google rests
+        else SofiaTrace.post("sofia_pickup_server", body) { postObserved(url, body) }
 
     private fun postObserved(url: String, body: JSONObject): JSONObject {
         poster?.let { return it(url, body) }

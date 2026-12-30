@@ -27,6 +27,9 @@ class Direct(
         const val DOWN_MS = 60_000L             // after a failed call, go straight to Google for a minute
         const val TIMEOUT_MS = 3_000
         const val FINAL_FILE = "final-word.txt"
+        const val RESTS_FILE = "google-rests.txt"
+        /** 119 (database 106): Google rests on this device: MASTER's pause, as last heard on an order-list read. File only; any thread. */
+        fun googleRests(dir: File): Boolean = File(dir, RESTS_FILE).let { it.isFile && it.readText().trim() == "true" }
         const val STATE_EVERY_MS = 120_000L     // "still here" with the same count, as Receipts' DirectNotes            // a finish save never waits long for the database before the Reader
 
         /** shop_ready_contact reply → the txId to bind. Only exactly one live, not voided receipt binds; 2+ (or only voided
@@ -141,10 +144,18 @@ class Direct(
      * Only a list answer that says "final": false turns it back (the shop undid the switch). Without 096 the answer says nothing: kept.
      */
     fun finalHeard(): Boolean = File(dir, FINAL_FILE).let { it.isFile && it.readText().trim() == "true" }
+    /**
+     * 119 (106; PR #38 8207402394): MASTER's pause as last heard, kept like the final word. While true Sofia asks Google for nothing:
+     * no sheet read, no Reader, no Pickups web app, no Drive. Only a list answer saying "paused": false turns it back.
+     */
+    fun googleRests(): Boolean = googleRests(dir)
     private fun heard(r: JSONObject) {
-        if (!r.optBoolean("ok", false) || !r.has("final") || r.isNull("final")) return
-        val v = r.optBoolean("final", false)
-        if (v != finalHeard()) File(dir, FINAL_FILE).let { f -> File(dir, "$FINAL_FILE.tmp").apply { writeText(v.toString()); renameTo(f) } }
+        if (!r.optBoolean("ok", false)) return
+        if (r.has("final") && !r.isNull("final")) keep(FINAL_FILE, r.optBoolean("final", false), finalHeard())
+        if (r.has("paused") && !r.isNull("paused")) keep(RESTS_FILE, r.optBoolean("paused", false), googleRests())
+    }
+    private fun keep(name: String, v: Boolean, was: Boolean) {
+        if (v != was) File(dir, name).let { f -> File(dir, "$name.tmp").apply { writeText(v.toString()); renameTo(f) } }
     }
 
     /** The order lists from the database, or null when it can't give a whole list (then Google is read). Blocking: off main. */
@@ -274,3 +285,6 @@ class Direct(
 
     private fun call(function: String, body: JSONObject): String = wire!!(function, body)
 }
+
+/** 119: thrown before any request to Google while it rests (106): callers treat it as Google not reachable, so nothing is lost. */
+class GoogleRests : java.io.IOException("Google rests: the shop's database decides (MASTER paused)")
