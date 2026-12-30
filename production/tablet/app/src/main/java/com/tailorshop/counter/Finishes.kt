@@ -239,13 +239,15 @@ class Finishes(
         return items.count { !it.dbYes && (it.scan == "" || it.scan == "UNKNOWN") || fin && reAskable(it) }
     }
 
+    private fun pastDayHeld(i: Item) = i.scan == "HELD" && i.reason.startsWith("PAST_DAY")
+
     /** 124: Google said yes, the database has no yes yet and hasn't refused it for good. */
     private fun reAskable(i: Item) = !i.dbYes && DirectScan.answer(i.scan) == "yes" && !i.reason.startsWith(NOT_IN_DATABASE) &&
         i.reason != CLOSED_EARLIER_DAY
     private fun today() = java.time.LocalDate.now(java.time.ZoneId.of("America/Los_Angeles")).toString()
 
     /** 114: tells the database how many saves wait here (finishes + [more], the Picked up taps), into shop.device_state. Network: off main. */
-    fun reportWaiting(version: String, more: Int): Boolean = reads.deviceState(version, waitingSaves() + more)
+    fun reportWaiting(version: String, more: Int): Boolean = reads.deviceState(version, waitingSaves() + more, pastDayHeldCount())
 
     /** 109: the order lists from the database, or null (then the Sheets tabs are read). Blocking: off main. */
     fun ordersFromDatabase(): Sheets.Lists? = reads.orders()
@@ -324,8 +326,13 @@ class Finishes(
      *  reviewed: it moves to finish-reviewed.json (kept, never deleted) and stops being re-checked. Nothing is sent to
      *  the tablet, the Reader or the customer, and no credit changes. */
     @Synchronized fun dismissable(nowMs: Long = System.currentTimeMillis()): List<Item> =
-        items.filter { it.durable && it.scan == "UNVERIFIED" && it.createdMs < nowMs - 24 * 3600_000L && !it.sendSms && it.smsId.isEmpty() && it.sms.isEmpty() }
+        items.filter { it.durable && it.scan == "UNVERIFIED" && it.createdMs < nowMs - 24 * 3600_000L && !it.sendSms && it.smsId.isEmpty() && it.sms.isEmpty() ||
+            pastDayHeld(it) }   // 132: at any age, by a person (entered on the tablet under its day, or the owner decided)
             .map { it.copy() }
+
+    /** 132: the finishes held for their past day (130) that no person has dealt with yet: on the home list and counted for the database. */
+    @Synchronized fun pastDayHeldItems(): List<Item> = items.filter(::pastDayHeld).map { it.copy() }
+    fun pastDayHeldCount(): Int = pastDayHeldItems().size
 
     @Synchronized fun dismiss(scanId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         val i = dismissable(nowMs).firstOrNull { it.scanId == scanId } ?: return false
@@ -385,7 +392,7 @@ class Finishes(
                     // review", not counted as waiting, never asked again, no ready text by itself.
                     else if (word == "no:not today") synchronized(this) {
                         val day = workdayOf(i)
-                        i.scan = "HELD"; i.workday = day; i.sentMs = System.currentTimeMillis()   // kept a day from now (save)
+                        i.scan = "HELD"; i.workday = day; if (i.sentMs == 0L) i.sentMs = System.currentTimeMillis()
                         i.reason = "PAST_DAY: made on $day, reached the shop database after midnight — held for the owner's review"
                         if (i.sendSms && i.sms.isEmpty()) { i.sms = "HELD"; i.smsWhy = "the finish is held: no text by itself" }
                         save()
@@ -606,8 +613,9 @@ class Finishes(
         if(recoveryBlocked) { saveFailed=true;return false }
         val a = JSONArray()
         val dayAgo = System.currentTimeMillis() - 24 * 3600_000L
-        // 130: a finish held for its past day is only on this screen (the database didn't take it): shown a whole day from when it was held
-        items.removeAll { (if(recorded(it))it.confirmedMs else if (it.reason.startsWith("PAST_DAY")) maxOf(it.sentMs, it.createdMs) else it.createdMs) < dayAgo && it.scan in SCAN_FINAL &&
+        // 132 (Receipts Cloud 8214143623, Receipts Mac 8214158633): a finish held for its past day is a worker's share the database
+        // doesn't have: never removed by a clock. It stays until a person marks it dealt with (dismiss), and is kept after that too.
+        items.removeAll { !pastDayHeld(it) && (if(recorded(it))it.confirmedMs else it.createdMs) < dayAgo && it.scan in SCAN_FINAL &&
             !reportPending(it) && (!it.sendSms || it.sms in SMS_FINAL) }
         items.forEach { a.put(json(it)) }
         val ok = try {

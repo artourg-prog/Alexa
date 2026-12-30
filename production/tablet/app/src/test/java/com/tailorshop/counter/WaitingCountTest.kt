@@ -81,7 +81,7 @@ class WaitingCountTest {
         assertTrue(f.reportWaiting("114", 1))
         val st = db.states.last()
         assertEquals(listOf("114", "3", "false"), listOf(st.getString("version"), st.getString("waiting"), st.getString("signal")))
-        assertEquals(setOf("version", "waiting", "signal"), st.keys().asSequence().toSet())
+        assertEquals(setOf("version", "waiting", "held", "signal"), st.keys().asSequence().toSet()); assertEquals("0", st.getString("held"))   // 132: a number of its own
         assertTrue(db.bodies.none { it.contains("9999002") || it.contains("Andrei") })   // no receipt, no name
         assertFalse(f.reportWaiting("114", 1))                                // same count, a moment later: not sent again
         assertTrue(f.reportWaiting("114", 0)); assertEquals("2", db.states.last().getString("waiting"))   // changed: at once

@@ -287,7 +287,9 @@ class TouchActivity : Activity() {
                 "overview" -> reply(id, overviewJson())
                 "dismiss" -> saves.execute {
                     val ok = finishes.dismiss(body.optString("id"))
+                    if (ok) com.tailoring24.diagnostics.OperationTrace.detail("sofia_finish_dealt_with", body.optString("id"), "by_person")
                     reply(id, if (ok) queueJson() else error("Couldn't mark it reviewed. Nothing was changed."))
+                    if (ok) synchronizeQueues()   // the held count goes to the database at once
                 }
                 else -> reply(id, error("Unsupported action"))
             }
@@ -514,11 +516,14 @@ class TouchActivity : Activity() {
     /** Home overview: today's Daily Report entries made on this phone, newest first. Saved time only from the Reader. */
     private fun overviewJson(): JSONObject {
         val zone = java.time.ZoneId.of("America/Los_Angeles"); val today = java.time.LocalDate.now(zone)
-        val list = finishes.all().filter { java.time.Instant.ofEpochMilli(it.createdMs).atZone(zone).toLocalDate() == today }
+        // 132: a finish held for its past day stays at the top, whatever day it was made, until a person marks it dealt with
+        val held = finishes.pastDayHeldItems().sortedBy { it.createdMs }; val heldIds = held.map { it.scanId }.toSet()
+        val list = held + finishes.all().filter { it.scanId !in heldIds && java.time.Instant.ofEpochMilli(it.createdMs).atZone(zone).toLocalDate() == today }
             .sortedByDescending { it.createdMs }.take(200)
         return JSONObject().put("ok", true).put("report", JSONArray(list.map { i ->
-            JSONObject().put("number", i.number()).put("worker", i.worker).put("recorded", Finishes.recorded(i)).put("time", FindLog.time(i.createdMs))
-                .put("id", i.scanId).put("line", Finishes.overviewLine(i)).put("problem", Finishes.overviewProblem(i)) }))
+            JSONObject().put("number", i.number()).put("worker", i.worker).put("recorded", Finishes.recorded(i))
+                .put("time", if (i.scanId in heldIds) "${i.workday} ${FindLog.time(i.createdMs)}" else FindLog.time(i.createdMs))
+                .put("id", i.scanId).put("line", Finishes.overviewLine(i)).put("problem", Finishes.overviewProblem(i)).put("dealt", i.scanId in heldIds) }))
             .also { json -> findsInto(json); if (SwitchDay.mayAsk(SwitchDay.Reason.TIMER, SwitchDay.finalHeard(this)) && QueueJob.unfinished(finishes, pickups)) synchronizeQueues() }
     }
 

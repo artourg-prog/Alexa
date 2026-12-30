@@ -379,7 +379,20 @@
     const report = body.querySelector('.sf-overview-report'), finds = body.querySelector('.sf-finds-list');
     report.replaceChildren(...result.report.map(entry => {
       const li = document.createElement('li'); li.className = entry.problem ? 'is-problem' : entry.recorded ? 'is-recorded' : '';
-      li.append(...row(entry.number, entry.time, entry.worker + ' · ' + entry.line)); return li;
+      li.append(...row(entry.number, entry.time, entry.worker + ' · ' + entry.line));
+      // 132: a finish held for its past day stays until a person has dealt with it (entered on the tablet under its day, or the
+      // owner decided). Two taps, so one stray touch never takes a worker's share off the list.
+      if (entry.dealt) {
+        const done = document.createElement('button'); done.type = 'button'; done.className = 'sf-dealt'; done.textContent = 'Dealt with';
+        done.onclick = () => {
+          if (!done.dataset.sure) { done.dataset.sure = '1'; done.textContent = 'Tap again: entered on the tablet, or the owner decided'; return; }
+          done.disabled = true;
+          call('dismiss', { id: entry.id }).then(() => { shown = ''; loadOverview(); })
+            .catch(error => { done.disabled = false; delete done.dataset.sure; done.textContent = error.message || 'Not changed. Try again.'; });
+        };
+        li.append(done);
+      }
+      return li;
     }));
     finds.replaceChildren(...result.finds.map(entry => {
       const li = document.createElement('li'), button = document.createElement('button'); button.type = 'button';

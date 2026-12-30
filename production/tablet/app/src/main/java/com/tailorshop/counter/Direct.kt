@@ -42,6 +42,7 @@ class Direct(
         fun pickupsRestGoogle(dir: File): Boolean = pauseHeard(dir) || finalHeard(dir) && pickupsByDatabase(dir)
         /** 120: the final word, as last heard on an order-list read. File only; any thread (SwitchDay). */
         fun finalHeard(dir: File): Boolean = File(dir, FINAL_FILE).let { it.isFile && it.readText().trim() == "true" }
+        const val HELD_NOTED_FILE = "past-day-held-noted.txt"   // 132
         const val STATE_EVERY_MS = 120_000L     // "still here" with the same count, as Receipts' DirectNotes            // a finish save never waits long for the database before the Reader
 
         /** shop_ready_contact reply → the txId to bind. Only exactly one live, not voided receipt binds; 2+ (or only voided
@@ -318,17 +319,24 @@ class Direct(
      * at most every [STATE_EVERY_MS] ("still here"). False = not sent (off, not approved, no answer): asked again on the next pass.
      */
     @Volatile private var stateSent = -1
+    @Volatile private var heldSent = -1
     @Volatile private var stateAt = 0L
-    fun deviceState(version: String, waiting: Int): Boolean {
+    /** 132 (Receipts Cloud 8214143623, option a): [held] = finishes held for their past day that no person has dealt with, a number
+     *  of its own beside `waiting` (`held` in p_state, for device_state once the database keeps it). Until then, and whenever it
+     *  changes, also one note `past_day_held` with the number: no receipt, name, phone or amount. */
+    fun deviceState(version: String, waiting: Int, held: Int = 0): Boolean {
         if (!on() || down()) return false
-        val n = waiting.coerceIn(0, 999_999); val t = now()
-        if (n == stateSent && t - stateAt < STATE_EVERY_MS && t >= stateAt) return false
+        val n = waiting.coerceIn(0, 999_999); val h = held.coerceIn(0, 999_999); val t = now()
+        if (n == stateSent && h == heldSent && t - stateAt < STATE_EVERY_MS && t >= stateAt) return false
         val p = try { pass() } catch (_: Exception) { null } ?: return false
         return try {
+            val noted = try { File(dir, HELD_NOTED_FILE).readText().trim().toInt() } catch (_: Exception) { 0 }   // last number noted (0 = none)
+            val notes = JSONArray().also { if (h != noted) it.put(JSONObject().put("ago", "0").put("kind", "past_day_held").put("detail", h.toString())) }
             val r = JSONObject(call("shop_device_notes", JSONObject().put("p_token", p)
-                .put("p_state", JSONObject().put("version", version.take(20)).put("waiting", n.toString()).put("signal", "false"))
-                .put("p_notes", JSONArray())))
-            r.optBoolean("ok", false).also { if (it) { stateSent = n; stateAt = t } }
+                .put("p_state", JSONObject().put("version", version.take(20)).put("waiting", n.toString()).put("held", h.toString()).put("signal", "false"))
+                .put("p_notes", notes)))
+            r.optBoolean("ok", false).also { if (it) { stateSent = n; heldSent = h; stateAt = t
+                if (h != noted) runCatching { File(dir, HELD_NOTED_FILE).writeText(h.toString()) } } }
         } catch (_: Exception) { downUntil = now() + DOWN_MS; false }
     }
 

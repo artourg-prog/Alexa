@@ -3,6 +3,7 @@ package com.tailorshop.counter
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -32,6 +33,7 @@ class Step3NightTest {
     private val dbCalls = mutableListOf<String>()
     private val google = mutableListOf<String>()
     private val webState = mutableMapOf<String, String>()
+    private val notesSent = mutableListOf<JSONObject>()     // shop_device_notes bodies
     private val wire: (String, JSONObject) -> String = { fn, b ->
         dbCalls += fn
         if (!databaseUp) throw java.net.ConnectException("the database doesn't answer")
@@ -54,6 +56,7 @@ class Step3NightTest {
                     tapMode == "lost unsaved" -> throw java.net.SocketTimeoutException("no answer, nothing saved")
                     else -> { stored += op; JSONObject().put("ok", true).put("opId", op).put("result", if (webState[op] == "APPLIED") "ALREADY" else "PICKED_UP").toString() }
                 } }
+            "shop_device_notes" -> { notesSent += b; JSONObject().put("ok", true).toString() }
             else -> throw java.io.IOException("HTTP 404")
         }
     }
@@ -159,6 +162,18 @@ class Step3NightTest {
         val asked = dbCalls.count { it == "shop_put_scan" }; now += 60_000; finishes(d).sync(); finishes(d).sync()
         assertEquals("not asked again", asked, dbCalls.count { it == "shop_put_scan" })
         assertEquals("still shown the day it was held, though made over 24 h ago", "HELD", finishes(d).get(i.scanId)!!.scan)
+        // 132: counted for the database, never removed by a clock, until a person has dealt with it
+        val k = finishes(d); assertEquals(1, k.pastDayHeldCount())
+        assertTrue(k.reportWaiting("132", 0)); val st = notesSent.last()
+        assertEquals("1", st.getJSONObject("p_state").getString("held")); assertEquals("0", st.getJSONObject("p_state").getString("waiting"))
+        val note = st.getJSONArray("p_notes").getJSONObject(0); assertEquals("past_day_held", note.getString("kind")); assertEquals("1", note.getString("detail"))
+        assertFalse("no receipt in the note", note.toString().contains("9999412"))
+        val f2 = finishes(d); f2.add("Boris", "9999414", sendSms = false, nowMs = System.currentTimeMillis() - 5 * 86400_000L)   // any save
+        assertEquals("five days later still there", "HELD", finishes(d).get(i.scanId)!!.scan)
+        val m = finishes(d); assertTrue("a person marks it dealt with", m.dismiss(i.scanId))
+        assertNull(m.get(i.scanId)); assertEquals(0, m.pastDayHeldCount()); assertTrue(m.reviewed().toString().contains(i.scanId))
+        now += Direct.STATE_EVERY_MS + 1; assertTrue(m.reportWaiting("132", 0)); val st2 = notesSent.last()
+        assertEquals("0", st2.getJSONObject("p_state").getString("held")); assertEquals("0", st2.getJSONArray("p_notes").getJSONObject(0).getString("detail"))
         // before the final word (until step 3) the same answer leaves it to Google, as today
         val d2 = dir(); File(d2, Direct.FINAL_FILE).writeText("false"); google.clear()
         val h = finishes(d2); val j = h.add("Andrei", "9999413", sendSms = false)!!; h.sync()
