@@ -522,10 +522,13 @@ class TouchActivity : Activity() {
             .sortedByDescending { it.createdMs }.take(200)
         return JSONObject().put("ok", true).put("report", JSONArray(list.map { i ->
             JSONObject().put("number", i.number()).put("worker", i.worker).put("recorded", Finishes.recorded(i))
-                .put("time", if (i.scanId in heldIds) "${i.workday} ${FindLog.time(i.createdMs)}" else FindLog.time(i.createdMs))
+                .put("time", if (i.scanId in heldIds) heldDay(i.workday) else FindLog.time(i.createdMs))
                 .put("id", i.scanId).put("line", Finishes.overviewLine(i)).put("problem", Finishes.overviewProblem(i)).put("dealt", i.scanId in heldIds) }))
             .also { json -> findsInto(json); if (SwitchDay.mayAsk(SwitchDay.Reason.TIMER, SwitchDay.finalHeard(this)) && QueueJob.unfinished(finishes, pickups)) synchronizeQueues() }
     }
+
+    /** 132: the day a held finish was made, short enough for the row ("Dec 28"). */
+    private fun heldDay(day: String) = runCatching { java.time.LocalDate.parse(day).format(java.time.format.DateTimeFormatter.ofPattern("MMM d", java.util.Locale.US)) }.getOrDefault(day)
 
     @Volatile private var findsReadAt = 0L
     @Volatile private var findsRead = false
