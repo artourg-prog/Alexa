@@ -20,8 +20,8 @@ android {
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }
         targetSdk = 36
-        versionCode = 129
-        versionName = "129"
+        versionCode = 131
+        versionName = "131"
         buildConfigField("String", "DIRECT_URL", "\"" + directProps.getProperty("direct.url", "") + "\"")
         buildConfigField("String", "DIRECT_PUBLIC_KEY", "\"" + directProps.getProperty("direct.publicKey", "") + "\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
