@@ -48,12 +48,14 @@ class QueueJob : JobService() {
         private const val JOB_ID = 4302
 
         /** Queue a run (no-op when one is already waiting). Off-network it waits for the network, after a short delay. */
-        fun schedule(ctx: Context, delayMs: Long = 3_000) {
+        fun schedule(ctx: Context, delayMs: Long = 3_000, fromTheJob: Boolean = false) {
             val js = ctx.getSystemService(JobScheduler::class.java) ?: return
-            if (js.getPendingJob(JOB_ID) != null) return
+            // 120: the job asking for its own next run is never "already waiting": right after jobFinished Android may still
+            // list the finished run as pending, and the next run was then never scheduled (seen on the Google-off emulator)
+            if (!fromTheJob && js.getPendingJob(JOB_ID) != null) return
             runCatching {
-                js.schedule(JobInfo.Builder(JOB_ID, ComponentName(ctx, QueueJob::class.java))
-                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setMinimumLatency(delayMs)
+                // 120 (finding 1): after the final word any network with internet, not only one Google's check validated
+                js.schedule(SwitchDay.network(JobInfo.Builder(JOB_ID, ComponentName(ctx, QueueJob::class.java)), SwitchDay.finalHeard(ctx)).setMinimumLatency(delayMs)
                     .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL).setPersisted(true).build())
             }.onFailure { Log.d("TailorCounter", "queue job not scheduled: ${it.javaClass.simpleName}") }
         }
@@ -77,12 +79,13 @@ class QueueJob : JobService() {
                 ran = runCatching { Queues.syncGated(finishes, pickups) }
                     .onFailure { com.tailoring24.diagnostics.OperationTrace.mark("sofia_finish_sync", "", "failed", 0) }.getOrDefault(true)
                 Queues.findLog(this).settleTaps({ e -> pickups.latest(e.receipt, e.txn) }) // before a settled tap ages out of its queue
-                again = unfinished(finishes, pickups)
+                // 120 (findings 5–7): after the final word, again only while the database itself can't be reached
+                again = SwitchDay.jobAgain(unfinished(finishes, pickups), SwitchDay.finalHeard(this), finishes.databaseDown() || pickups.databaseDown())
                 fresh = finishes.freshUnfinished()
                 com.tailoring24.diagnostics.OperationTrace.mark("sofia_background_queue", "", if (again) "still_pending" else "empty", 0)
             } catch (e: Throwable) { again = true; Log.d("TailorCounter", "queue job: ${e.javaClass.simpleName}") }
             jobFinished(params, false)
-            if (again) schedule(applicationContext, retryDelay(ran, Queues.workPriority.waiting(), fresh))
+            if (again) schedule(applicationContext, retryDelay(ran, Queues.workPriority.waiting(), fresh), fromTheJob = true)
         }.start()
         return true
     }

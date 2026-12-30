@@ -25,8 +25,9 @@ public final class UpdateAvailability {
     static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences(PREFS,0);}
     public static long installed(Context c){try{return c.getPackageManager().getPackageInfo(c.getPackageName(),0).getLongVersionCode();}catch(Exception e){return Long.MAX_VALUE;}}
     static String label(Context c){return c.getApplicationInfo().loadLabel(c.getPackageManager()).toString();}
-    /** 118 (Art 8200192790): updates over Wi-Fi AND mobile data. Any validated internet connection, whatever its transport. */
-    static boolean online(Context c){ConnectivityManager m=c.getSystemService(ConnectivityManager.class);NetworkCapabilities n=m==null?null:m.getNetworkCapabilities(m.getActiveNetwork());return n!=null&&n.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)&&n.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);}
+    /** 118 (Art 8200192790): updates over Wi-Fi AND mobile data. Any validated internet connection, whatever its transport.
+     *  120 (finding 1): after the shop's final word, any connection with internet: the shop's storage answers or it doesn't. */
+    static boolean online(Context c){return com.tailorshop.counter.SwitchDay.online(c);}
     static String probeClass(Context c)throws Exception{return c.getPackageManager().getApplicationInfo(c.getPackageName(),PackageManager.GET_META_DATA).metaData.getString("com.tailoring24.updates.PROBE");}
     static Offer fetch(Context c)throws Exception{return (Offer)Class.forName(probeClass(c)).getMethod("probe",Context.class).invoke(null,c);}
     static void clearInstalled(Context c){long code=prefs(c).getLong("code",0);if(code>0&&code<=installed(c))accept(c,new Offer(0,""));}

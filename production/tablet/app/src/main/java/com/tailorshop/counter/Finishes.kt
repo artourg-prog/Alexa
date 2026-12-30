@@ -190,6 +190,8 @@ class Finishes(
     init { load() }
 
     fun configured() = configFile.isFile || File(dir, "connection-setup.json").isFile
+    /** 120: the last database call failed less than a minute ago (QueueJob asks again only then, after the final word). */
+    fun databaseDown(): Boolean = reads.on() && reads.down()
     fun warning():String?=when {
         recoveryBlocked->"Work queue unreadable and could not be backed up. Recording is blocked; original file retained."
         (warningFile.isFile || unreviewedBackup())->"Work queue recovery needs checking. The unreadable file was retained; check the tablet before dismissing."

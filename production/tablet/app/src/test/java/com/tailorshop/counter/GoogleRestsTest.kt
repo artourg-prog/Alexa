@@ -112,12 +112,13 @@ class GoogleRestsTest {
         down = false; now += Direct.DOWN_MS + 1
         val again = Pickups(d, poster = ::post, reads = direct(d), clock = { now }); again.sync(); Finishes(d, poster = ::post, clock = { now }, reads = direct(d)).sync()
         assertEquals("Google was asked while paused: $google", emptyList<String>(), google)
-        assertEquals("the tap sent to Google before stays Google's: never asked twice", "google", again.latest("9999001", TX)!!.via)
-        assertEquals(2, db.count { it == "shop_pickup_tap" })            // the tap before the pause once, the order-ID tap once: never again
-        // the pause ends: the tap that went to Google before is asked there again; the one without an order ID goes to Google as before 117
+        // 120 (finding 4, 8210573128): the tap Google took before the final word is asked at the database after it, with its id
+        assertEquals("db", again.latest("9999001", TX)!!.via); assertEquals("APPLIED", again.latest("9999001", TX)!!.status)
+        assertEquals(3, db.count { it == "shop_pickup_tap" })            // before the pause once, after the final word once, the order-ID tap once
+        // the pause ends: nothing is asked at Google again for it (closed at the database)
         paused = false; now += 1; direct(d).orders()
         val after = Pickups(d, poster = ::answeringGoogle, reads = direct(d), clock = { now }); after.sync()
-        assertTrue(google.contains("pickupStatus"))
+        assertFalse(google.contains("pickupStatus"))
     }
 
     @Test fun beforeThePauseTheFallbacksAreAsBefore() {

@@ -232,8 +232,8 @@ object Updater {
     fun runJobSoon(ctx: Context) {
         val js = ctx.getSystemService(JobScheduler::class.java) ?: return
         // 118: Wi-Fi or mobile data (Art 8200192790)
-        js.schedule(JobInfo.Builder(JOB_ID, ComponentName(ctx, UpdateJob::class.java))
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build())
+        // 120 (finding 1): after the final word any network with internet; the shop's storage answers or it doesn't
+        js.schedule(SwitchDay.network(JobInfo.Builder(JOB_ID, ComponentName(ctx, UpdateJob::class.java)), SwitchDay.finalHeard(ctx)).build())
     }
 
     class NightAlarm : BroadcastReceiver() {

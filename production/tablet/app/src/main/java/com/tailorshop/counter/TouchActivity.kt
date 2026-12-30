@@ -88,7 +88,8 @@ class TouchActivity : Activity() {
         override fun run() {
             if (!resumed) return
             Updater.confirmIntent?.let { Updater.confirmIntent = null; startActivity(it) }
-            if (QueueJob.unfinished(finishes, pickups)) synchronizeQueues()
+            // 120 (findings 5–7): after the final word this tick asks nothing; the push, a save and an opening screen do
+            if (SwitchDay.mayAsk(SwitchDay.Reason.TIMER, SwitchDay.finalHeard(this@TouchActivity)) && QueueJob.unfinished(finishes, pickups)) synchronizeQueues()
             main.postDelayed(this, 5000)
         }
     }
@@ -159,6 +160,8 @@ class TouchActivity : Activity() {
         directory.execute { runCatching { finishes.refreshDirectory() } } // 108: the workers list without waiting for a Find
         TabletBars.hide(window)
         main.removeCallbacks(ticker); main.post(ticker)
+        // 120: the look on opening (the tick no longer asks after the final word); the push's "joined" brings the lists
+        if (SwitchDay.finalHeard(this) && QueueJob.unfinished(finishes, pickups)) synchronizeQueues()
         restartBoardIdle()
         signal.open()
     }
@@ -275,7 +278,9 @@ class TouchActivity : Activity() {
                 "status" -> {
                     val event = finishes.get(body.optString("id"))
                     // The screen is waiting on this entry (asked every 2 s): check it again right away, not on the 5 s tick.
-                    if (event != null && (event.scan !in Finishes.SCAN_FINAL || Finishes.reportPending(event))) synchronizeQueues(event.scanId)
+                    // 120: after the final word the screen's 2 s question is answered from this phone only (findings 5–7)
+                    if (event != null && (event.scan !in Finishes.SCAN_FINAL || Finishes.reportPending(event)) &&
+                        SwitchDay.mayAsk(SwitchDay.Reason.TIMER, SwitchDay.finalHeard(this@TouchActivity))) synchronizeQueues(event.scanId)
                     reply(id, event?.let(::finishJson) ?: error("Saved request unavailable. Check pending work."))
                 }
                 "queue" -> reply(id, queueJson())
@@ -511,7 +516,7 @@ class TouchActivity : Activity() {
         return JSONObject().put("ok", true).put("report", JSONArray(list.map { i ->
             JSONObject().put("number", i.number()).put("worker", i.worker).put("recorded", Finishes.recorded(i)).put("time", FindLog.time(i.createdMs))
                 .put("id", i.scanId).put("line", Finishes.overviewLine(i)).put("problem", Finishes.overviewProblem(i)) }))
-            .also { json -> findsInto(json); if (QueueJob.unfinished(finishes, pickups)) synchronizeQueues() }
+            .also { json -> findsInto(json); if (SwitchDay.mayAsk(SwitchDay.Reason.TIMER, SwitchDay.finalHeard(this)) && QueueJob.unfinished(finishes, pickups)) synchronizeQueues() }
     }
 
     @Volatile private var findsReadAt = 0L
@@ -521,7 +526,8 @@ class TouchActivity : Activity() {
     private fun findsInto(json: JSONObject) {
         val tap = { e: FindLog.Entry -> pickups.latest(e.receipt, e.txn) }
         findLog.settleTaps(tap)
-        if (findLog.anyOpen() && System.currentTimeMillis() - findsReadAt > 120_000L) {
+        // 120: after the final word open searches settle on the push (pushedRead), not every two minutes
+        if (findLog.anyOpen() && System.currentTimeMillis() - findsReadAt > 120_000L && SwitchDay.mayAsk(SwitchDay.Reason.TIMER, SwitchDay.finalHeard(this))) {
             findsReadAt = System.currentTimeMillis()
             reads.execute { runCatching { refreshLists(); settleFinds() }; findsRead = true }
         }

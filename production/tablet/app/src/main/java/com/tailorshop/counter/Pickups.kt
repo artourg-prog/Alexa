@@ -127,6 +127,8 @@ class Pickups(
     init { load() }
 
     fun configured() = configFile.isFile
+    /** 120: the last database call failed less than a minute ago (QueueJob asks again only then, after the final word). */
+    fun databaseDown(): Boolean = reads?.let { it.on() && it.down() } == true
 
     /** A warning that must stay on screen, or null. */
     fun warning(): String? = when {
@@ -189,7 +191,9 @@ class Pickups(
             // Only taps already saved with their id may leave the phone.
             reqs.filter { it.durable && it.status !in FINAL }.toList()
         }
-        for (r in todo.filter { !it.sent }) {
+        // 120 (finding 4): after the final word, a tap Google took before it (sent, via "google") is asked at the database too.
+        val fin = reads?.finalHeard() == true
+        for (r in todo.filter { !it.sent || (fin && it.via == "google") }) {
             if (shouldYield()) return out(false)
             if (byDatabase(r, confirmed, problems)) continue
             if (googleDown()) continue   // 113: Google unreachable a moment ago: this tap waits, the database's taps still go
@@ -234,11 +238,14 @@ class Pickups(
      *  was lost and it is asked there again); false = Pickups' web app, as before (no database, no order ID, or its switch is off). */
     private fun byDatabase(r: Req, confirmed: MutableList<Req>, problems: MutableList<Req>): Boolean {
         val d = reads ?: return false
-        if (r.via == "google") return false   // sent to Google before the final word: it is asked there, never twice
         // 117 (gap 11): after the final word a tap never goes to Google: no order ID, no database answer or a refusal = it waits here
         val fin = d.finalHeard()
+        // Before the final word, a tap handed to Google is asked there, never twice. 120 (finding 4, 8210573128): after it, Google
+        // rests and would never answer: the database is asked with the same id (its op id). It has it = closed; it hasn't = saved
+        // there once. Google's own queue keeps the same id, so the tap is never counted twice.
+        if (r.via == "google" && !fin) return false
         if (r.txn.isEmpty()) return fin
-        if (r.via == "") { if (!d.on() || d.down()) return fin; synchronized(this) { r.via = "db?"; save() } }
+        if (r.via == "" || r.via == "google") { if (!d.on() || d.down()) return fin; synchronized(this) { r.via = "db?"; save() } }
         when (val t = d.pickupTap(r.id, r.txn, r.at)) {
             is Direct.Tap.Saved -> synchronized(this) {
                 r.via = "db"; r.sent = true; if (r.sentAt == 0L) r.sentAt = System.currentTimeMillis()

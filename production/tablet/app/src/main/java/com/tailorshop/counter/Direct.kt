@@ -30,6 +30,8 @@ class Direct(
         const val RESTS_FILE = "google-rests.txt"
         /** 119 (database 106): Google rests on this device: MASTER's pause, as last heard on an order-list read. File only; any thread. */
         fun googleRests(dir: File): Boolean = File(dir, RESTS_FILE).let { it.isFile && it.readText().trim() == "true" }
+        /** 120: the final word, as last heard on an order-list read. File only; any thread (SwitchDay). */
+        fun finalHeard(dir: File): Boolean = File(dir, FINAL_FILE).let { it.isFile && it.readText().trim() == "true" }
         const val STATE_EVERY_MS = 120_000L     // "still here" with the same count, as Receipts' DirectNotes            // a finish save never waits long for the database before the Reader
 
         /** shop_ready_contact reply → the txId to bind. Only exactly one live, not voided receipt binds; 2+ (or only voided
@@ -143,7 +145,7 @@ class Direct(
      * Sofia sends nothing new to Google: no addScan, no ready text or Picked up there, no Reader report check; it waits for the database.
      * Only a list answer that says "final": false turns it back (the shop undid the switch). Without 096 the answer says nothing: kept.
      */
-    fun finalHeard(): Boolean = File(dir, FINAL_FILE).let { it.isFile && it.readText().trim() == "true" }
+    fun finalHeard(): Boolean = finalHeard(dir)
     /**
      * 119 (106; PR #38 8207402394): MASTER's pause as last heard, kept like the final word. While true Sofia asks Google for nothing:
      * no sheet read, no Reader, no Pickups web app, no Drive. Only a list answer saying "paused": false turns it back.
