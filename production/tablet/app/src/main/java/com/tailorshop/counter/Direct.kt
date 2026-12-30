@@ -136,9 +136,9 @@ class Direct(
     @Volatile private var lastOrders: JSONArray? = null
 
     /**
-     * 117 (093; PR #38 gaps 4 and 11): the database's final word as last heard on an order-list read, kept on this device. Once true,
+     * 117 (096; PR #38 gaps 4 and 11): the database's final word as last heard on an order-list read, kept on this device. Once true,
      * Sofia sends nothing new to Google: no addScan, no ready text or Picked up there, no Reader report check; it waits for the database.
-     * Only a list answer that says "final": false turns it back (the shop undid the switch). Without 093 the answer says nothing: kept.
+     * Only a list answer that says "final": false turns it back (the shop undid the switch). Without 096 the answer says nothing: kept.
      */
     fun finalHeard(): Boolean = File(dir, FINAL_FILE).let { it.isFile && it.readText().trim() == "true" }
     private fun heard(r: JSONObject) {

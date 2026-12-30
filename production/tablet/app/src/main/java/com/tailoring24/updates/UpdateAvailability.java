@@ -25,7 +25,8 @@ public final class UpdateAvailability {
     static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences(PREFS,0);}
     public static long installed(Context c){try{return c.getPackageManager().getPackageInfo(c.getPackageName(),0).getLongVersionCode();}catch(Exception e){return Long.MAX_VALUE;}}
     static String label(Context c){return c.getApplicationInfo().loadLabel(c.getPackageManager()).toString();}
-    static boolean wifi(Context c){ConnectivityManager m=c.getSystemService(ConnectivityManager.class);NetworkCapabilities n=m==null?null:m.getNetworkCapabilities(m.getActiveNetwork());return n!=null&&n.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)&&n.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);}
+    /** 118 (Art 8200192790): updates over Wi-Fi AND mobile data. Any validated internet connection, whatever its transport. */
+    static boolean online(Context c){ConnectivityManager m=c.getSystemService(ConnectivityManager.class);NetworkCapabilities n=m==null?null:m.getNetworkCapabilities(m.getActiveNetwork());return n!=null&&n.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)&&n.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);}
     static String probeClass(Context c)throws Exception{return c.getPackageManager().getApplicationInfo(c.getPackageName(),PackageManager.GET_META_DATA).metaData.getString("com.tailoring24.updates.PROBE");}
     static Offer fetch(Context c)throws Exception{return (Offer)Class.forName(probeClass(c)).getMethod("probe",Context.class).invoke(null,c);}
     static void clearInstalled(Context c){long code=prefs(c).getLong("code",0);if(code>0&&code<=installed(c))accept(c,new Offer(0,""));}
@@ -48,7 +49,7 @@ public final class UpdateAvailability {
         catch(SecurityException ignored){/* In-app fallback on the next resume; never break working screens. */}
     }
     static void check(Context c)throws Exception{
-        if(!wifi(c))return;
+        if(!online(c))return;
         Offer offer=fetch(c);if(offer==null)return;accept(c,offer);
         prefs(c).edit().putLong("checked_at",System.currentTimeMillis()).apply();
     }
@@ -60,10 +61,10 @@ public final class UpdateAvailability {
     }
     /** 116: no timer. Cancels the 30-minute job that builds up to 115 scheduled (it was persisted, so it outlives the update). */
     /** 116: the database's "updates" push (036, a new build in its storage): look now, whatever the hourly limit; then install as
-     *  the app's own updater does (same checks: package, higher version, SHA-256, same key), Wi-Fi only. */
+     *  the app's own updater does (same checks: package, higher version, SHA-256, same key), on Wi-Fi or mobile data (118). */
     public static void pushed(Context c){
         if(!busy.compareAndSet(false,true))return;
-        lane.execute(()->{try{check(c);Offer o=fetchedNewer(c);if(o!=null&&wifi(c))install(c);}catch(Exception ignored){}finally{busy.set(false);}});
+        lane.execute(()->{try{check(c);Offer o=fetchedNewer(c);if(o!=null&&online(c))install(c);}catch(Exception ignored){}finally{busy.set(false);}});
     }
     static Offer fetchedNewer(Context c){long code=prefs(c).getLong("code",0);return code>installed(c)?new Offer(code,prefs(c).getString("version","")):null;}
     static void install(Context c)throws Exception{

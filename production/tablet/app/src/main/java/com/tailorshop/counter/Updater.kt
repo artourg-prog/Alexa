@@ -216,7 +216,7 @@ object Updater {
 
     private fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 
-    // ---- once a day, on Wi-Fi ----
+    // ---- the install job: any network (118) ----
 
     /** 116 (Art 8197766186: no timers): the 8 AM install alarm is gone; the database's "updates" push and the look on opening
      *  take its place. Cancels the alarm an older version set (same request code), so nothing wakes the device for it. */
@@ -227,8 +227,9 @@ object Updater {
 
     fun runJobSoon(ctx: Context) {
         val js = ctx.getSystemService(JobScheduler::class.java) ?: return
+        // 118: Wi-Fi or mobile data (Art 8200192790)
         js.schedule(JobInfo.Builder(JOB_ID, ComponentName(ctx, UpdateJob::class.java))
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED).build())
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build())
     }
 
     class NightAlarm : BroadcastReceiver() {
