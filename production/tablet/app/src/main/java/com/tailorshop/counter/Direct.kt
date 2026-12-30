@@ -199,7 +199,8 @@ class Direct(
 
     /**
      * The rehearsal without Google (8178888694): the database's word on a new finish (019). "final" = its yes is enough, as Google's
-     * would be; "saved" = kept, Google decides; "already" = it has this scan from before; "" = nothing (off, not approved, no answer).
+     * would be; "saved" = stored, Google decides; "already" = it has this scan from before; "kept:<why>" (118) = safe there until its receipt
+     * or worker arrives, then put on the worker's day by the database itself; "no:<why>" = not taken; "" = nothing (off, not approved, no answer).
      */
     fun putScan(i: Finishes.Item, google: String = ""): String {
         if (!on() || down()) return ""
@@ -207,14 +208,20 @@ class Direct(
         return try {
             val body = JSONObject().put("scanId", i.scanId).put("worker", i.worker).put("receipt", i.receipt).put("txId", i.expectedTx)
                 .put("scannedAt", i.scannedAt).put("source", "sofia").also { if (google.isNotEmpty()) it.put("google", google) }
+            // 135 (118): this Sofia understands "kept". readyId = this finish's own ready-text request, so whoever asks for the text, it is one.
+            if (finalHeard()) { body.put("keeps", true); if (i.sendSms && i.smsId.isNotEmpty()) body.put("readyId", i.smsId) }
             val r = JSONObject(call("shop_put_scan", JSONObject().put("p_token", p).put("p_scan", body)))
             when {
                 !r.optBoolean("ok", false) -> ""
                 r.optString("result") == "saved" && r.optBoolean("final", false) -> "final"
+                r.optString("result") == "already" && r.optBoolean("refused", false) -> "no:refused"
+                r.optString("result") == "already" && r.has("confirmed") && !r.optBoolean("confirmed") -> "saved"
                 r.optString("result") in setOf("saved", "already") -> r.optString("result")
+                r.optString("result") == "kept" -> "kept:" + r.optString("why").ifEmpty { "receipt" }
                 // 130 (Active Orders Mac 8213990993): the database won't take it on its day ("not today": made before midnight, sent
                 // after). Before the final word Google decides as before; after it, Finishes holds it for the owner with its own day.
-                r.optString("result") == "google" && r.optString("why") == "not today" -> "no:not today"
+                // 135: every other "no" with its reason too, so it is shown instead of "sending" for ever.
+                r.optString("result") == "google" && r.optString("why").isNotEmpty() -> "no:" + r.optString("why")
                 else -> ""
             }
         } catch (_: Exception) { downUntil = now() + DOWN_MS; "" }

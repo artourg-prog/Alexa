@@ -53,6 +53,9 @@ class Finishes(
         // 113 (a test with Google disconnected): the shop database's own final yes to this scan (019, live since 12-28, as Receipts 441
         // uses it). The ready text and the screen go on from it; [scan] stays Google's own answer, and Google still gets the scan.
         var dbYes: Boolean = false,
+        // 135 (118): why the shop database keeps this finish instead of putting it on the day yet: "receipt", "another receipt",
+        // "shared number", "worker". "" = not kept. It is safe there and settles by itself, also with Sofia closed.
+        var kept: String = "",
     ) {
         fun number() = shown.ifEmpty { receipt }
     }
@@ -67,6 +70,22 @@ class Finishes(
         const val NOT_IN_DATABASE = "NOT_IN_DATABASE"
         /** 128: an earlier day Google already applied, closed quietly after the final word (not shown, not waiting). */
         const val CLOSED_EARLIER_DAY = "CLOSED_EARLIER_DAY"
+        /** 135: the database answered but neither took nor keeps the finish (voided receipt...): it is only here, and says why. */
+        const val NOT_TAKEN = "NOT_TAKEN"
+        fun isKept(i: Item) = i.kept.isNotEmpty() && (i.scan == "" || i.scan == "UNKNOWN")
+        fun notTaken(i: Item) = !i.dbYes && (i.scan == "" || i.scan == "UNKNOWN") && i.reason.startsWith(NOT_TAKEN)
+        private fun keptWhy(i: Item) = when (i.kept) {
+            "worker" -> "waiting for the worker's name"
+            "receipt" -> "waiting for the receipt"
+            else -> "check the receipt number"
+        }
+        private fun notTakenWhy(i: Item) = when (val w = i.reason.removePrefix("$NOT_TAKEN: ")) {
+            "voided" -> "the receipt is voided"
+            "receipt" -> "receipt not found"
+            "worker" -> "worker's name not found"
+            else -> w
+        }
+        const val KEPT_LONG_MS = 60 * 60_000L
         val SMS_FINAL = setOf("SENT", "FAILED", "NO_PHONE", "BAD_PHONE", "AMBIGUOUS", "NOT_FOUND", "UNSURE", "REJECTED", "HELD")   // HELD: final at both senders (a wait reads REQUESTED/QUEUED)
         /** How often one pass asks again about an entry (owner 12-27: 26645 stayed "Pending" while a pass worked through old
          *  entries for 4.5 min): a fresh one on every pass, the rest of its first day once a minute, older ones every 10 min. */
@@ -106,6 +125,8 @@ class Finishes(
             } else {
                 if(i.reportState=="UNCONFIRMED")"On the tablet; Daily Report save not confirmed" else "On ${i.worker}'s tablet report; saving…"
             }
+            if (isKept(i)) return if (russian) (if (i.kept == "receipt") "Сохранено в базе, ждёт квитанцию" else "Сохранено в базе, нужно проверить") else "Kept · ${keptWhy(i)}"
+            if (notTaken(i)) return if (russian) "Не в отчёте: нужно проверить" else "Not in Daily Report · ${notTakenWhy(i)}"
             return if (russian) when (i.scan) {
             "ADDED" -> "Сохранено для ${i.worker}" + (if (i.appliedCents >= 0) ", ${dollars(i.appliedCents)}" else "")
             "ALREADY" -> "Уже сохранено"
@@ -144,13 +165,17 @@ class Finishes(
             i.scan == "REJECTED" -> "Failed · ${scanText(i, false)}"
             receiptNotFound(i) -> "Failed · receipt not in the master list"
             i.scan in SCAN_APPLIED -> if (i.reportState == "UNCONFIRMED") "Applied on tablet · Daily Report not confirmed" else "Applied on tablet · waiting for Daily Report"
+            isKept(i) -> "Kept in the shop database · ${keptWhy(i)}"
+            notTaken(i) -> "Not in Daily Report · ${notTakenWhy(i)}"
             i.scan.isEmpty() && i.dbYes -> "Saved in the shop database · sending to Daily Report"
             i.scan.isEmpty() -> "Saved here · sending to Daily Report"
             else -> "Sent · waiting for the Daily Report tablet"
         } + if (i.sendSms) " · ${smsText(i, false)}" else ""
 
         /** Needs a person: refused, held, not in the master list, or an SMS that ended without being sent. */
-        fun overviewProblem(i: Item): Boolean = i.scan == "REJECTED" || i.scan == "HELD" || receiptNotFound(i) ||
+        fun overviewProblem(i: Item, nowMs: Long = System.currentTimeMillis()): Boolean = notTaken(i) ||
+            // 135: a kept one needs a look when its number is in doubt, or when nothing came for an hour (a mistyped number?)
+            isKept(i) && (i.kept !in setOf("receipt", "worker") || nowMs - i.createdMs > KEPT_LONG_MS) || i.scan == "REJECTED" || i.scan == "HELD" || receiptNotFound(i) ||
             i.sendSms && i.sms in SMS_FINAL && i.sms != "SENT"
 
         fun dollars(cents: Long) = "$" + (cents / 100) + "." + (cents % 100).toString().padStart(2, '0')
@@ -244,7 +269,8 @@ class Finishes(
      *  careful side: one not yet saved here counts too. */
     @Synchronized fun waitingSaves(): Int {
         val fin = reads.finalHeard()   // 124: after the final word, one only Google has (no database yes yet) is waiting too
-        return items.count { !it.dbYes && (it.scan == "" || it.scan == "UNKNOWN") || fin && reAskable(it) }
+        // 135 (118's contract): one the database keeps isn't waiting here: a waiting save makes the lists look at Google's copy
+        return items.count { !it.dbYes && (it.scan == "" || it.scan == "UNKNOWN") && !(fin && isKept(it)) || fin && reAskable(it) }
     }
 
     private fun pastDayHeld(i: Item) = i.scan == "HELD" && i.reason.startsWith("PAST_DAY")
@@ -390,9 +416,12 @@ class Finishes(
                 if (reads.finalHeard()) {
                     // 019 gives its final yes only for today's work date, and after the final word 054 applies the scan to that day's report:
                     // so it counts as Google's ADDED with today's shop date, and the report check below asks the database (never the Reader).
-                    if (i.dbYes) synchronized(this) {
-                        i.scan = "ADDED"; i.reason = ""
-                        if (!ReportConfirmation.validDay(i.workday)) i.workday = java.time.LocalDate.now(java.time.ZoneId.of("America/Los_Angeles")).toString()
+                    // 135: "already" is the same yes: the first answer was lost on the way, or 118 settled a kept finish. Until 132 it was
+                    // asked for ever, counted as waiting, and its ready text never went. Its day is the scan's own, not today's.
+                    if (i.dbYes || word == "already") synchronized(this) {
+                        if (!ReportConfirmation.validDay(i.workday)) i.workday = if (word == "already") workdayOf(i) else today()
+                        i.dbYes = true; i.scan = "ADDED"; i.reason = ""; i.kept = ""
+                        if (i.sentMs == 0L) i.sentMs = System.currentTimeMillis()
                         save()
                     }
                     // 130 (Active Orders Mac 8213990993, Receipts Mac 8214022462): made before midnight, reached the database after it.
@@ -400,13 +429,19 @@ class Finishes(
                     // review", not counted as waiting, never asked again, no ready text by itself.
                     else if (word == "no:not today") synchronized(this) {
                         val day = workdayOf(i)
-                        i.scan = "HELD"; i.workday = day; if (i.sentMs == 0L) i.sentMs = System.currentTimeMillis()
+                        i.scan = "HELD"; i.kept = ""; i.workday = day; if (i.sentMs == 0L) i.sentMs = System.currentTimeMillis()
                         i.reason = "PAST_DAY: made on $day, reached the shop database after midnight — held for the owner's review"
                         if (i.sendSms && i.sms.isEmpty()) { i.sms = "HELD"; i.smsWhy = "the finish is held: no text by itself" }
                         save()
                         com.tailoring24.diagnostics.OperationTrace.detail("sofia_finish_past_day", i.scanId, "held")
                     }
-                    else continue
+                    else {
+                        // 135 (118): kept there = safe, shown so, asked again only when something happens (a push, opening, a save).
+                        // Any other "no" (a voided receipt...) is only here: shown with its reason and still counted as waiting.
+                        if (word.startsWith("kept:")) synchronized(this) { i.kept = word.removePrefix("kept:"); i.reason = ""; if (i.sentMs == 0L) i.sentMs = System.currentTimeMillis() }
+                        else if (word.startsWith("no:")) synchronized(this) { i.kept = ""; i.reason = "$NOT_TAKEN: ${word.removePrefix("no:")}" }
+                        continue
+                    }
                 } else {
                 if (word.isEmpty() || word.startsWith("no:")) runCatching { direct?.invoke(before, "") }   // not saved there yet: the shadow copy, as before
                 // Google still gets every scan. When it can't be reached, a scan the database said yes to goes on (ready text, screen).
@@ -601,7 +636,7 @@ class Finishes(
                     optString("smsId"), optString("sms"), durable = true,
                     workday=optString("workday"),reportState=optString("reportState"),reportReason=optString("reportReason"),confirmedMs=optLong("confirmedMs",0),
                     expectedTx=optString("expectedTx"),bound=optBoolean("bound"),replyTx=optString("replyTx"),
-                    sentMs=optLong("sentMs"),appliedMs=optLong("appliedMs"),savedAt=optString("savedAt"),shown=optString("shown"),smsVia=optString("smsVia"),smsWhy=optString("smsWhy"),dbYes=optBoolean("dbYes"))
+                    sentMs=optLong("sentMs"),appliedMs=optLong("appliedMs"),savedAt=optString("savedAt"),shown=optString("shown"),smsVia=optString("smsVia"),smsWhy=optString("smsWhy"),dbYes=optBoolean("dbYes"),kept=optString("kept"))
             }
         } catch (e: Exception) {
             items.clear() // a partially parsed file must not masquerade as a complete recovered queue
@@ -616,7 +651,7 @@ class Finishes(
         .put("smsId", it.smsId).put("sms", it.sms).put("smsVia", it.smsVia).put("smsWhy", it.smsWhy).put("workday",it.workday).put("reportState",it.reportState)
         .put("reportReason",it.reportReason).put("confirmedMs",it.confirmedMs)
         .put("expectedTx",it.expectedTx).put("bound",it.bound).put("replyTx",it.replyTx)
-        .put("sentMs",it.sentMs).put("appliedMs",it.appliedMs).put("savedAt",it.savedAt).put("shown",it.shown).put("dbYes",it.dbYes)
+        .put("sentMs",it.sentMs).put("appliedMs",it.appliedMs).put("savedAt",it.savedAt).put("shown",it.shown).put("dbYes",it.dbYes).put("kept",it.kept)
 
     private fun save(): Boolean {
         if(recoveryBlocked) { saveFailed=true;return false }
