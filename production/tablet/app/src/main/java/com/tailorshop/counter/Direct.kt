@@ -214,6 +214,29 @@ class Direct(
         } catch (_: Exception) { downUntil = now() + DOWN_MS; "" }
     }
 
+    /**
+     * 124 (PR #38 8212450657): a finish Google said yes to, asked again after the final word with that yes (shop_put_scan, 108).
+     * "yes" = the database has it confirmed: saved with its final word, or "already" (sent with Google's yes, the stored row is
+     * confirmed in the same call). "no:<why>" = it won't take this scan, for good (not today, worker, receipt, voided...). "" = no
+     * answer: asked again later.
+     */
+    fun reAsk(i: Finishes.Item): String {
+        if (!on() || down()) return ""
+        val p = try { pass() } catch (_: Exception) { null } ?: return ""
+        return try {
+            val body = JSONObject().put("scanId", i.scanId).put("worker", i.worker).put("receipt", i.receipt).put("txId", i.expectedTx)
+                .put("scannedAt", i.scannedAt).put("source", "sofia").put("google", "yes")
+            val r = JSONObject(call("shop_put_scan", JSONObject().put("p_token", p).put("p_scan", body)))
+            when {
+                !r.optBoolean("ok", false) -> ""
+                r.optString("result") == "saved" && r.optBoolean("final", false) -> "yes"
+                r.optString("result") == "already" -> "yes"
+                r.optString("result") == "google" -> "no:" + r.optString("why").ifEmpty { "google" }
+                else -> ""
+            }
+        } catch (_: Exception) { downUntil = now() + DOWN_MS; "" }
+    }
+
     /** 035 (Pickups Mac's proposal, PR #38 8178743896): a Picked up tap decided by the database. Same three outcomes as [readyText]. */
     sealed class Tap {
         data class Saved(val result: String, val mark: JSONObject?) : Tap()

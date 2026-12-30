@@ -63,6 +63,8 @@ class Finishes(
     companion object {
         val SCAN_FINAL = setOf("ADDED", "ALREADY", "REJECTED", "HELD")
         val SCAN_APPLIED = setOf("ADDED", "ALREADY")
+        /** 124: the reason given to a finish the database refused for good after the final word. */
+        const val NOT_IN_DATABASE = "NOT_IN_DATABASE"
         val SMS_FINAL = setOf("SENT", "FAILED", "NO_PHONE", "BAD_PHONE", "AMBIGUOUS", "NOT_FOUND", "UNSURE", "REJECTED", "HELD")   // HELD: final at both senders (a wait reads REQUESTED/QUEUED)
         /** How often one pass asks again about an entry (owner 12-27: 26645 stayed "Pending" while a pass worked through old
          *  entries for 4.5 min): a fresh one on every pass, the rest of its first day once a minute, older ones every 10 min. */
@@ -232,8 +234,12 @@ class Finishes(
      *  careful side: one not yet saved here counts too. */
     @Synchronized fun waitingSaves(): Int {
         val fin = reads.finalHeard()   // 124: after the final word, one only Google has (no database yes yet) is waiting too
-        return items.count { !it.dbYes && (it.scan == "" || it.scan == "UNKNOWN" || fin && it.scan !in setOf("REJECTED", "HELD")) }
+        return items.count { !it.dbYes && (it.scan == "" || it.scan == "UNKNOWN") || fin && reAskable(it) }
     }
+
+    /** 124: Google said yes, the database has no yes yet and hasn't refused it for good. */
+    private fun reAskable(i: Item) = !i.dbYes && DirectScan.answer(i.scan) == "yes" && !i.reason.startsWith(NOT_IN_DATABASE)
+    private fun today() = java.time.LocalDate.now(java.time.ZoneId.of("America/Los_Angeles")).toString()
 
     /** 114: tells the database how many saves wait here (finishes + [more], the Picked up taps), into shop.device_state. Network: off main. */
     fun reportWaiting(version: String, more: Int): Boolean = reads.deviceState(version, waitingSaves() + more)
@@ -388,12 +394,19 @@ class Finishes(
                 // 124 (PR #38 8211924395 / 8211930629): Google answered before the final word, but the database's copy was lost (it was
                 // away at that moment and the shadow copy has no retry). Asked there once more with the same scanId, Google's answer
                 // passed on. Its yes ("final", or it already has this scan) ends it here: applied, so the report check below runs.
-                if (!i.dbYes && i.scan !in setOf("REJECTED", "HELD")) {
-                    val word = reads.putScan(before, DirectScan.answer(i.scan))
-                    if (word == "final" || word == "already") synchronized(this) {
+                // Only one Google said yes to is asked, always with that yes (8212450657: "already" then means confirmed). The
+                // database takes a scan only on its own day: an older one isn't asked. Any lasting "no" stops the asking: shown
+                // once to check on the tablet, not counted as waiting (step 3's "everything at 0" stays reachable).
+                if (reAskable(i)) {
+                    val day = workdayOf(i)
+                    val word = if (day != today()) "no:not today" else reads.reAsk(before)
+                    if (word == "yes") synchronized(this) {
                         i.dbYes = true
                         if (i.scan !in SCAN_APPLIED) { i.scan = "ADDED"; i.reason = "" }
-                        if (!ReportConfirmation.validDay(i.workday)) i.workday = workdayOf(i)
+                        if (!ReportConfirmation.validDay(i.workday)) i.workday = day
+                        save()
+                    } else if (word.startsWith("no:")) synchronized(this) {
+                        i.reason = "$NOT_IN_DATABASE (${word.removePrefix("no:")}): the shop database didn't take it — check on the tablet"
                         save()
                     }
                 }
@@ -467,7 +480,11 @@ class Finishes(
         val la = java.time.ZoneId.of("America/Los_Angeles")
         return runCatching { java.time.OffsetDateTime.parse(i.scannedAt).atZoneSameInstant(la).toLocalDate().toString() }
             .recoverCatching { java.time.Instant.parse(i.scannedAt).atZone(la).toLocalDate().toString() }
-            .getOrElse { java.time.LocalDate.now(la).toString() }
+            .getOrElse {
+                // Receipts Cloud 8212454189: logged if it ever happens (a late confirmation on the wrong day)
+                com.tailoring24.diagnostics.OperationTrace.detail("sofia_finish_workday", i.scanId, "fallback_today")
+                java.time.LocalDate.now(la).toString()
+            }
     }
 
     private fun applyScan(i: Item, r: JSONObject) {

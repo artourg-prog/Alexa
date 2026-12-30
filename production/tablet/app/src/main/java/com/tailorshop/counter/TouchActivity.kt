@@ -500,8 +500,10 @@ class TouchActivity : Activity() {
         val pendingWork = finishes.all().count { !stuck(it) && (it.scan !in Finishes.SCAN_FINAL || Finishes.reportPending(it) || it.sendSms && it.sms !in Finishes.SMS_FINAL) }
         val pendingPickups = pickups.pending().count { pickups.latest(it)?.status !in Pickups.DONE }
         val workProblems = finishes.all().filter {
-            it.scan in setOf("HELD", "REJECTED") || stuck(it) || it.sendSms && it.sms in Finishes.SMS_FINAL && it.sms != "SENT"
-        }.map { "#${it.number()}: ${Finishes.scanText(it, false)} · ${Finishes.smsText(it, false)}" }
+            it.scan in setOf("HELD", "REJECTED") || stuck(it) || it.sendSms && it.sms in Finishes.SMS_FINAL && it.sms != "SENT" ||
+                !it.dbYes && it.reason.startsWith(Finishes.NOT_IN_DATABASE)   // 124: refused by the database after the final word
+        }.map { if (!it.dbYes && it.reason.startsWith(Finishes.NOT_IN_DATABASE)) "#${it.number()}: ${it.reason}"
+            else "#${it.number()}: ${Finishes.scanText(it, false)} · ${Finishes.smsText(it, false)}" }
         val problems = listOfNotNull(finishes.warning(), pickups.warning()) + workProblems + pickups.toCheck().map { Pickups.problemText(it.number(), it.status) }
         // Not-in-the-sheet entries over a day old with no SMS can be marked reviewed by a person (Finishes.dismiss).
         val dismiss = JSONArray(finishes.dismissable().map { JSONObject().put("id", it.scanId).put("receipt", it.number()) })

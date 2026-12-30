@@ -24,6 +24,7 @@ class Step3NightTest {
     private val TX2 = "r-" + "b2".repeat(16)
     private var now = System.currentTimeMillis()
     private var databaseUp = true
+    private var scanWhy = ""                          // "" = takes today's scans; else answers result google with this why
     private var tapMode = "google decides"           // google decides | decides | lost (saved, answer lost) | unknown device
     private val dbScans = mutableMapOf<String, String>()   // scanId -> google answer it was told
     private val stored = mutableSetOf<String>()             // tap op ids the database holds
@@ -37,8 +38,10 @@ class Step3NightTest {
             "shop_sofia_orders" -> JSONObject().put("ok", true).put("as_of", now).put("snap", "s$now").put("final", true).put("paused", false)
                 .put("orders", JSONArray()).toString()
             "shop_put_scan" -> { val s = b.getJSONObject("p_scan"); val id = s.getString("scanId")
-                val had = id in dbScans; dbScans[id] = s.optString("google")
-                JSONObject().put("ok", true).put("result", if (had) "already" else "saved").put("final", true).toString() }
+                // as 108: a stored scanId = already; a new one only on its own day, and only when nothing else refuses it
+                if (id in dbScans) { dbScans[id] = s.optString("google"); JSONObject().put("ok", true).put("result", "already").toString() }
+                else if (scanWhy.isNotEmpty()) JSONObject().put("ok", true).put("result", "google").put("why", scanWhy).toString()
+                else { dbScans[id] = s.optString("google"); JSONObject().put("ok", true).put("result", "saved").put("final", true).toString() } }
             "shop_ready_request" -> JSONObject().put("ok", true).put("requestId", b.getJSONObject("p_request").getString("requestId")).put("state", "QUEUED").put("reason", "").toString()
             "shop_report_state" -> JSONObject().put("ok", true).put("number", b.optString("p_number")).put("several", false).put("records", JSONArray()).toString()
             "shop_pickup_tap" -> { val op = b.getJSONObject("p_tap").getString("opId")
@@ -96,6 +99,34 @@ class Step3NightTest {
         val asked = dbCalls.count { it == "shop_put_scan" }; now += 60_000; finishes(d).sync()
         assertEquals("never asked again", asked, dbCalls.count { it == "shop_put_scan" })
         assertEquals(emptyList<String>(), google)
+    }
+
+    private fun googleOnly(d: File): Finishes.Item {
+        File(d, Direct.FINAL_FILE).writeText("false"); databaseUp = false
+        val f = finishes(d); val i = f.add("Andrei", "9999409", sendSms = false)!!; f.sync()
+        assertEquals("ACCEPTED", f.get(i.scanId)!!.scan); File(d, Direct.FINAL_FILE).writeText("true"); databaseUp = true
+        google.clear(); now += Direct.DOWN_MS + 1; return i
+    }
+
+    @Test fun aFinishTheDatabaseRefusesForGoodIsShownToCheckNotCountedNotAskedAgain() {
+        val d = dir(); val i = googleOnly(d); scanWhy = "worker"
+        val f = finishes(d); f.sync()
+        val got = f.get(i.scanId)!!
+        assertFalse(got.dbYes); assertTrue(got.reason, got.reason.startsWith(Finishes.NOT_IN_DATABASE)); assertTrue(got.reason.contains("worker"))
+        assertEquals("not waiting", 0, f.waitingSaves())
+        val asked = dbCalls.count { it == "shop_put_scan" }; now += 60_000; finishes(d).sync()
+        assertEquals("not asked again", asked, dbCalls.count { it == "shop_put_scan" }); assertEquals(emptyList<String>(), google)
+    }
+
+    @Test fun aFinishFromAnEarlierDayIsNotAskedNotCountedShownToCheck() {
+        val d = dir(); val i = googleOnly(d)
+        // the scan was made two days ago (its time and save time from the real clock, so the saved file is made older)
+        val q = File(d, "finish-queue.json"); val a = JSONArray(q.readText())
+        for (k in 0 until a.length()) a.getJSONObject(k).let { it.put("scannedAt", java.time.Instant.parse(it.getString("scannedAt")).minusSeconds(2 * 86400).toString()); it.put("createdMs", it.getLong("createdMs") - 2 * 86400_000L) }
+        q.writeText(a.toString())
+        val before = dbCalls.count { it == "shop_put_scan" }; val f = finishes(d); f.sync()
+        assertEquals("the database isn't asked about another day", before, dbCalls.count { it == "shop_put_scan" })
+        assertTrue(f.get(i.scanId)!!.reason.contains("not today")); assertEquals(0, f.waitingSaves()); assertEquals(emptyList<String>(), google)
     }
 
     @Test fun aDbMarkedTapGoesToGoogleOnTheDatabasesOwnGoogleDecidesOnly() {
