@@ -331,6 +331,10 @@ class Finishes(
         items.add(at, original); return false
     }
 
+    /** 134: held for its past day by 130/132 (reason PAST_DAY). */
+    fun pastDayHeld(i: Item) = i.scan == "HELD" && i.reason.startsWith("PAST_DAY")
+    @Synchronized fun pastDayHeldItems(): List<Item> = items.filter(::pastDayHeld).map { it.copy() }
+
     @Synchronized fun reviewed(): JSONArray = try { JSONArray(reviewedFile.readText()) } catch (_: Exception) { JSONArray() }
 
     /** Sends / asks about everything not final (or only [onlyId]: the entry a screen is waiting on, checked back-to-back
@@ -546,7 +550,9 @@ class Finishes(
         if(recoveryBlocked) { saveFailed=true;return false }
         val a = JSONArray()
         val dayAgo = System.currentTimeMillis() - 24 * 3600_000L
-        items.removeAll { (if(recorded(it))it.confirmedMs else it.createdMs) < dayAgo && it.scan in SCAN_FINAL &&
+        // 134 (way back from 132, Receipts Mac 8214905964): a finish 130/132 held for its past day is a worker's share the database
+        // doesn't have. 120's cleanup never removes it; it stays on the home list until the forward build's "Dealt with".
+        items.removeAll { !pastDayHeld(it) && (if(recorded(it))it.confirmedMs else it.createdMs) < dayAgo && it.scan in SCAN_FINAL &&
             !reportPending(it) && (!it.sendSms || it.sms in SMS_FINAL) }
         items.forEach { a.put(json(it)) }
         val ok = try {

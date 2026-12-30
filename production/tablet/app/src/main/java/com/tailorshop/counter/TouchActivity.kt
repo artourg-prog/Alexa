@@ -512,13 +512,19 @@ class TouchActivity : Activity() {
     /** Home overview: today's Daily Report entries made on this phone, newest first. Saved time only from the Reader. */
     private fun overviewJson(): JSONObject {
         val zone = java.time.ZoneId.of("America/Los_Angeles"); val today = java.time.LocalDate.now(zone)
-        val list = finishes.all().filter { java.time.Instant.ofEpochMilli(it.createdMs).atZone(zone).toLocalDate() == today }
+        // 134: a finish held for its past day (from 130/132) stays at the top with its day, whatever day it was made
+        val held = finishes.pastDayHeldItems().sortedBy { it.createdMs }; val heldIds = held.map { it.scanId }.toSet()
+        val list = held + finishes.all().filter { it.scanId !in heldIds && java.time.Instant.ofEpochMilli(it.createdMs).atZone(zone).toLocalDate() == today }
             .sortedByDescending { it.createdMs }.take(200)
         return JSONObject().put("ok", true).put("report", JSONArray(list.map { i ->
-            JSONObject().put("number", i.number()).put("worker", i.worker).put("recorded", Finishes.recorded(i)).put("time", FindLog.time(i.createdMs))
+            JSONObject().put("number", i.number()).put("worker", i.worker).put("recorded", Finishes.recorded(i))
+                .put("time", if (i.scanId in heldIds) heldDay(i.workday) else FindLog.time(i.createdMs))
                 .put("id", i.scanId).put("line", Finishes.overviewLine(i)).put("problem", Finishes.overviewProblem(i)) }))
             .also { json -> findsInto(json); if (SwitchDay.mayAsk(SwitchDay.Reason.TIMER, SwitchDay.finalHeard(this)) && QueueJob.unfinished(finishes, pickups)) synchronizeQueues() }
     }
+
+    /** 134: the day a held finish was made, short enough for the row ("Dec 28"). */
+    private fun heldDay(day: String) = runCatching { java.time.LocalDate.parse(day).format(java.time.format.DateTimeFormatter.ofPattern("MMM d", java.util.Locale.US)) }.getOrDefault(day)
 
     @Volatile private var findsReadAt = 0L
     @Volatile private var findsRead = false
