@@ -12,8 +12,10 @@ import java.time.ZoneId
  */
 data class Ask(val kind: Int = NONE, val at: Long = 0, val tries: Int = 0) {
     val open get() = kind != NONE
-    /** A push installs any newer build, as ever; a look by itself only one marked "install now". */
     val pushed get() = kind == PUSH
+    /** A push, and the one look a night (Art 8245259037: updates by themselves), install any newer build, one try each; opening Sofia only one
+     *  marked "install now". Always in a quiet moment ([QuietInstall]) and with every check of [Updater]. */
+    fun takesAny(triedMs: Long) = open && !triedSince(at, triedMs)
 
     /** After one look that began when this said [seen]. A push that came meanwhile stays open: its question wasn't asked yet. */
     fun after(seen: Ask, answered: Boolean, byJob: Boolean): Ask = when {

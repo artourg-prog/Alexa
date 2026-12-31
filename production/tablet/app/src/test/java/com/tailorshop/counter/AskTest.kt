@@ -18,6 +18,9 @@ class AskTest {
     }
     @Test fun aPushThatCameDuringTheLookIsNotAnsweredByIt() { val old = Ask(Ask.PUSH, 1_000); val new = Ask(Ask.PUSH, 2_000); assertEquals(new, new.after(old, true, true)); assertEquals(new, new.after(Ask(), true, false)) }
     @Test fun onePushIsOneInstallTry() { assertTrue(Ask.triedSince(1_000, 1_500)); assertFalse(Ask.triedSince(2_000, 1_500)); assertFalse(Ask.triedSince(0, 1_500)) }
+    @Test fun theNightLookTakesAnyNewerBuildOnceAndOpeningDoesNot() {
+        assertTrue(Ask(Ask.NIGHT, 2_000).takesAny(1_500)); assertFalse("one try a night", Ask(Ask.NIGHT, 2_000).takesAny(2_500)); assertTrue(Ask(Ask.PUSH, 2_000).takesAny(0)); assertFalse("just opened", Ask().takesAny(0))
+    }
     @Test fun oneLookANightAtNineAlsoWhenTheClockChanges() {
         for ((n, w) in listOf("2026-12-30T15:00" to "2026-12-30T21:00", "2026-12-30T21:00" to "2026-12-31T21:00", "2027-03-13T22:00" to "2027-03-14T21:00", "2027-11-06T22:00" to "2027-11-07T21:00"))
             assertEquals(w, clock(at(n) + Ask.nightIn(at(n))))

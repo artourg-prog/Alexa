@@ -79,7 +79,7 @@ object Support {
         OperationTrace.mark("sofia_support_report", "", when (r) { null -> "off"; ProblemReport.Result.SENT -> "sent"; ProblemReport.Result.LATER -> "retry"; ProblemReport.Result.WAITING -> "waiting"; else -> "empty" }, 0)
         val said = runCatching { DirectScan.storageBuilds(c, channel())?.offer(Updater.installedVersion(c)) }; val offer = said.getOrNull()
         val tried = prefs(c).getLong("triedMs", 0)
-        if (offer != null && (seen.pushed && !Ask.triedSince(seen.at, tried) || offer.optBoolean("urgent", false) &&
+        if (offer != null && (seen.takesAny(tried) || offer.optBoolean("urgent", false) &&
             QuietInstall.mayTry(offer.getLong("versionCode"), prefs(c).getLong("tried", 0), tried, System.currentTimeMillis()))) prefs(c).edit().putBoolean("want", true).commit()
         val left = asked(c, seen, answered = said.isSuccess && r != ProblemReport.Result.LATER, byJob = byJob)
         if (!byJob && !left.open) SupportJob.cancel(c)   // answered here: its job isn't needed ([attempt] and [left] plan their own)
