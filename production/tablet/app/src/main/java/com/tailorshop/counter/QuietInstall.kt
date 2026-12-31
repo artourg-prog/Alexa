@@ -37,6 +37,9 @@ object QuietInstall {
         Wait.VOICE, Wait.UNSAVED -> IDLE_MS
     }
 
+    /** The try ended before the install began, though a build is there or the shop didn't answer: tried again, at most [Ask.TRIES] times. */
+    fun cutOff(began: Boolean, answered: Boolean, build: Boolean, tries: Int): Boolean = !began && (!answered || build) && tries < Ask.TRIES
+
     /** An urgent build found by a look (not by its own push): not the same version again within the hour. */
     fun mayTry(code: Long, triedCode: Long, triedMs: Long, nowMs: Long): Boolean = code != triedCode || nowMs - triedMs !in 0 until AGAIN_MS
 }

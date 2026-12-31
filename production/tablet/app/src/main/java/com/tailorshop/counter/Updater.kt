@@ -274,6 +274,7 @@ object Updater {
         override fun onReceive(ctx: Context, intent: Intent) {
             scheduleNight(ctx)
             Support.SupportJob.schedule(ctx, 8_000) // 137: one look with the app closed (a report asked for, "install now")
+            Support.NightJob.plan(ctx)
             if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) Support.updatedNotice(ctx)
             QueueJob.schedule(ctx, 5_000) // finish any saved work / pickup taps left from before the restart or update
             if(!ctx.getSharedPreferences("power",Context.MODE_PRIVATE).getBoolean("tapToTalk",true))

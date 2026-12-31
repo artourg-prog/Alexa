@@ -71,6 +71,14 @@ class KeptFinishTest {
         val asked = scans.size; h.sync(); assertEquals("never asked again", asked, scans.size); assertEquals(emptyList<String>(), google)
     }
 
+    /** 121 (PR #38 8238390565): chosen after the finish was kept, the text's id goes along with the same finish; still one request. */
+    @Test fun aTextChosenLaterGoesAlongWithTheKeptFinish() {
+        val f = open(dir()); val i = f.add("Ana Test", "9999612", sendSms = false)!!; f.sync(); assertFalse(scans.last().has("readyId"))
+        assertTrue(f.requestSms(i.scanId)); f.sync(i.scanId)
+        assertEquals(i.scanId, scans.last().getString("scanId")); assertEquals(f.one(i.scanId).smsId, scans.last().getString("readyId")); assertEquals(emptyList<String>(), texts)
+        stored += i.scanId; f.sync(); assertEquals(listOf(f.one(i.scanId).smsId), texts)
+    }
+
     @Test fun aLostYesEndsWithAlreadyAndTheTextGoes() {      // stuck for ever until 132
         why = ""; loseAnswer = true
         val d = dir(); val f = open(d); val i = f.add("Ana Test", "9999602", sendSms = true)!!; f.sync()
