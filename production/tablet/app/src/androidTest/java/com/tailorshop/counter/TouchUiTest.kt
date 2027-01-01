@@ -66,6 +66,25 @@ class TouchUiTest {
         screenshot("home")
         return Triple(a, f, p)
     }
+    /** 141: a searched number stays, and the next digit starts a new one; Delete corrects the old one. */
+    @Test fun aNewNumberAfterASearchIsNeverAddedToTheOldOne() {
+        val (a, _, _) = fixture()
+        fun key(k: String) = js(a, "document.querySelector(\"[data-key='$k']\").click()")
+        fun digits() = js(a, "document.querySelector('.sf-digits').value").trim('"')
+        fun missed() = waitFor(a, "!!document.querySelector('.sf-digits') && document.body.textContent.includes('Not among current orders')")
+        try {
+            click(a, "[data-go='lookup']"); "2618".forEach { key(it.toString()) }; click(a, ".sf-find"); missed()
+            assertEquals("2618", digits())                                            // still there to read
+            "48321".forEach { key(it.toString()) }; assertEquals("48321", digits())  // keys: a new number
+            click(a, ".sf-find"); waitFor(a, "document.querySelector('.sf-body').textContent.includes('48321') && !document.querySelector('.sf-digits')")
+            click(a, ".sf-back"); waitFor(a, "!!document.querySelector('.sf-digits')")
+            "777".forEach { key(it.toString()) }; assertEquals("777", digits())      // after a hit and Back too
+            click(a, ".sf-find"); missed()
+            key("delete"); key("5"); assertEquals("775", digits())                    // correcting still works
+            click(a, ".sf-find"); missed()
+            js(a, "(()=>{const i=document.querySelector('.sf-digits');i.value+='9';i.dispatchEvent(new Event('input'));})()"); assertEquals("9", digits())   // a keyboard
+        } finally { ins.runOnMainSync { a.finish() } }
+    }
     @Test fun pickupNoKeepsOrderAndYesOnlyRecordsExplicitTap() {
         val (a, f, p) = fixture()
         try {

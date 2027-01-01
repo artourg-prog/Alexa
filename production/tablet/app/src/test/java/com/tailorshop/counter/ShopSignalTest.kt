@@ -12,7 +12,7 @@ class ShopSignalTest {
         .put("payload", JSONObject().put("event", event).put("payload", JSONObject())).toString()
 
     @Test fun readsOnlyTheShopNews() {
-        for (e in listOf("receipts", "reports", "scans", "pickups", "updates")) assertEquals(e, ShopSignal.read(b(e)))
+        for (e in listOf("receipts", "reports", "scans", "pickups", "messages", "updates")) assertEquals(e, ShopSignal.read(b(e)))
         assertEquals("", ShopSignal.read(b("something-else")))
         assertEquals("", ShopSignal.read(JSONObject().put("topic", "realtime:other").put("event", "broadcast").put("payload", JSONObject().put("event", "receipts")).toString()))
         assertEquals("joined", ShopSignal.read("""{"topic":"realtime:shop-news","event":"phx_reply","ref":"1","payload":{"status":"ok"}}"""))

@@ -52,7 +52,7 @@ class ShopSignal(private val url: String, private val key: String, private val n
     companion object {
         const val BEAT_S = 25L
         const val HEARTBEAT = "{\"topic\":\"phoenix\",\"event\":\"heartbeat\",\"payload\":{},\"ref\":\"b\"}"
-        val NEWS = setOf("receipts", "reports", "scans", "pickups", "updates")
+        val NEWS = setOf("receipts", "reports", "scans", "pickups", "messages", "updates")
         val JOIN: String = JSONObject().put("topic", "realtime:shop-news").put("event", "phx_join").put("ref", "1").put("join_ref", "1")
             .put("payload", JSONObject().put("config", JSONObject().put("broadcast", JSONObject().put("ack", false).put("self", false))
                 .put("presence", JSONObject().put("enabled", false)).put("private", false))).toString()

@@ -148,7 +148,11 @@ class Finishes(
         }
 
         private fun why(i: Item) = if (i.smsWhy.isEmpty()) "" else " — " + i.smsWhy
-        fun smsText(i: Item, russian: Boolean): String = if (!i.sendSms) (if (russian) "Без SMS" else "No SMS") else if (russian) when (i.sms) {
+        /** 141: the sender has the request: usually about a minute and a half, at times five (26679 looked stuck). Older than this, or with a
+         *  reason (after hours…), it says "waiting" again: then it isn't a matter of minutes. */
+        const val SMS_SOON_MS = 15 * 60_000L
+        private fun sendingNow(i: Item, nowMs: Long) = i.sms in setOf("REQUESTED", "QUEUED", "SENDING") && i.smsWhy.isEmpty() && nowMs - i.createdMs in 0 until SMS_SOON_MS
+        fun smsText(i: Item, russian: Boolean, nowMs: Long = System.currentTimeMillis()): String = if (i.sendSms && sendingNow(i, nowMs)) (if (russian) "SMS отправляется, это может занять несколько минут" else "SMS: sending, can take a few minutes") else if (!i.sendSms) (if (russian) "Без SMS" else "No SMS") else if (russian) when (i.sms) {
             "SENT" -> "SMS отправлено"; "" , "REQUESTED", "QUEUED", "SENDING" -> "SMS: ждёт отправки" + why(i)
             "HELD" -> "SMS: отложено, проверить" + why(i); "UNSURE" -> "SMS: не подтверждено" + why(i)
             else -> "SMS не отправлено: ${i.sms}"
@@ -194,6 +198,11 @@ class Finishes(
         val last = asked[i.scanId] ?: return true
         return now - last >= askEveryMs(now - i.createdMs) || now < last
     }
+
+    private fun textWaits(i: Item) = i.sendSms && i.sms !in SMS_FINAL
+    /** 141: the database says a text's state changed: every text still waiting here is asked about on the next pass, however lately it
+     *  was asked. False = none waits here, nothing to ask. */
+    @Synchronized fun askTextsNow(): Boolean { val waiting = items.filter(::textWaits); waiting.forEach { asked.remove(it.scanId) }; return waiting.isNotEmpty() }
 
     /** Everything from the last day and everything never sent, then only a few old ones, the longest-waiting first: a round stays
      *  short however many old texts are on hold (47 on 12-27), so today's entries are never behind them. */

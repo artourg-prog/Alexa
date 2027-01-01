@@ -135,7 +135,7 @@ class FinishTest {
         f.sync()
         val p = r.calls.first { it.getString("mode") == "pickup" }.getJSONObject("request")
         assertEquals("now", p.getString("choice")); assertEquals(i.smsId, p.getString("requestId")); assertEquals("r-1", p.getString("receiptId"))
-        assertEquals("SMS: waiting to send", Finishes.smsText(f.get(i.scanId)!!, false))   // REQUESTED is not sent
+        assertEquals("SMS: sending, can take a few minutes", Finishes.smsText(f.get(i.scanId)!!, false))   // REQUESTED is not sent
         r.smsState = "SENT"; f.sync()
         val q = r.calls.last { it.getString("mode") == "pickup" }.getJSONObject("request")
         assertEquals("status", q.getString("choice")); assertEquals(i.smsId, q.getString("requestId"))

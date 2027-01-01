@@ -34,7 +34,7 @@ class ListAgeTest {
     }
 
     @Test fun aMissSaysCheckTheNumberOnlyOnACurrentList() {
-        assertEquals("No matching receipt. Check the number.", ListAge.missText(ListAge.Status(ListAge.Level.CURRENT, "Nov 3, 3:30 PM")))
+        assertEquals("Not among current orders. Check the number, or look in Receipts.", ListAge.missText(ListAge.Status(ListAge.Level.CURRENT, "Nov 3, 3:30 PM")))
         assertEquals("Not in the list as of Nov 2, 3:56 PM. The list may be out of date — check the tablet.", ListAge.missText(ListAge.Status(ListAge.Level.OLD, "Nov 2, 3:56 PM")))
         assertFalse(ListAge.missText(ListAge.Status(ListAge.Level.UNKNOWN)).contains("Check the number"))
     }

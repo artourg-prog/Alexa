@@ -99,10 +99,14 @@ class TouchActivity : Activity() {
     private var reconnectMs = 5_000L
     private val reopen = Runnable { if (resumed && !destroyed) signal.open() }
     private val pushedRead = Runnable { if (!destroyed) reads.execute { runCatching { refreshLists(); settleFinds() } }; synchronizeQueues() }
+    private val pushedTexts = Runnable { if (!destroyed && finishes.askTextsNow()) synchronizeQueues() }
     private fun news(what: String) {
         when (what) {
             "lost" -> if (resumed && !destroyed) { main.removeCallbacks(reopen); main.postDelayed(reopen, reconnectMs); reconnectMs = minOf(300_000L, reconnectMs * 2) }
             "updates" -> com.tailoring24.updates.UpdateAvailability.pushed(applicationContext)
+            // 141: a text's state changed (087, 088). Only a text this Sofia still waits for is asked about, once per signal; the lists are not read.
+            // Asking changes nothing in the database, so it sets off no new signal.
+            "messages" -> { main.removeCallbacks(pushedTexts); main.postDelayed(pushedTexts, 1_500) }
             else -> { if (what == "joined") reconnectMs = 5_000L; main.removeCallbacks(pushedRead); main.postDelayed(pushedRead, 1_500) }
         }
     }
@@ -214,7 +218,7 @@ class TouchActivity : Activity() {
 
     override fun onPause() {
         resumed = false; main.removeCallbacks(ticker); main.removeCallbacks(boardCheck); tts?.stop()
-        main.removeCallbacks(reopen); main.removeCallbacks(pushedRead); signal.close()
+        main.removeCallbacks(reopen); main.removeCallbacks(pushedRead); main.removeCallbacks(pushedTexts); signal.close()
         // Unfinished saved work / pickup taps keep going in the background (screen off, app closed, restart).
         if (QueueJob.unfinished(finishes, pickups)) QueueJob.schedule(this)
         super.onPause()

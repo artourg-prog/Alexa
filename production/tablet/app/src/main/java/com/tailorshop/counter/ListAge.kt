@@ -41,7 +41,8 @@ object ListAge {
 
     /** What a search with no result may honestly say: "check the number" only when the list is current. */
     fun missText(age: Status): String = when (age.level) {
-        Level.CURRENT -> "No matching receipt. Check the number."
+        // 141: the list holds open and ready orders and the last 14 days of pickups: an older order exists and isn't here
+        Level.CURRENT -> "Not among current orders. Check the number, or look in Receipts."
         Level.OLD -> "Not in the list as of ${age.asOf}. The list may be out of date — check the tablet."
         Level.UNKNOWN -> "Not in the list, but the list's age is unknown. Check the tablet."
     }

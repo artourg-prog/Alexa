@@ -158,4 +158,30 @@ class ReadyTextTest {
         assertEquals(0, db.asks.size)                                              // never a second sender for it
         assertEquals("reader", f.get(i.scanId)!!.smsVia)
     }
+
+    /** 141: the signal "messages" asks about a waiting text at once, however lately it was asked; with none waiting nothing is asked. */
+    @Test fun aTextsSignalAsksAtOnceAndOnlyWhileATextWaits() {
+        val d = dir(); val db = Db(); val r = Reader(); var now = System.currentTimeMillis()
+        val f = Finishes(d, poster = r::post, clock = { now }, reads = Direct(d, wire = db.wire, pass = { "a".repeat(64) }, now = { now }))
+        assertEquals(false, f.askTextsNow())
+        val i = f.add("Andrei", "9999002", sendSms = true, nowMs = now)!!
+        f.sync(); now += Finishes.FRESH_MS + 1_000; f.sync()
+        db.state = "SENT"; now += 5_000; val n = db.asks.size
+        f.sync(); assertEquals(n, db.asks.size); assertEquals("QUEUED", f.get(i.scanId)!!.sms)   // asked 5 s ago: an ordinary pass leaves it
+        assertTrue(f.askTextsNow()); f.sync()
+        assertEquals("SENT", f.get(i.scanId)!!.sms); assertEquals(n + 1, db.asks.size); assertEquals(1, db.rows.size)
+        assertEquals(false, f.askTextsNow())
+    }
+
+    /** 141: minutes are promised only while the sender really has it, without a reason to wait, and not for ever. */
+    @Test fun theLineSaysSendingOnlyForTheFirstMinutes() {
+        val at = 1_000_000_000L; val m = 60_000L
+        fun line(sms: String, why: String = "", age: Long = m, ru: Boolean = false) = Finishes.smsText(Finishes.Item("s", "Andrei", "1", "", at, sendSms = true, sms = sms, smsWhy = why), ru, at + age)
+        for (s in listOf("QUEUED", "REQUESTED", "SENDING")) assertEquals("SMS: sending, can take a few minutes", line(s))
+        assertEquals("SMS отправляется, это может занять несколько минут", line("QUEUED", ru = true))
+        assertEquals("SMS: waiting to send", line(""))                          // not with the sender yet
+        assertEquals("SMS: waiting to send", line("QUEUED", age = 15 * m))      // no longer minutes
+        assertEquals("SMS: waiting to send — after hours", line("QUEUED", "after hours"))
+        assertEquals("SMS sent", line("SENT")); assertEquals("SMS: not confirmed", line("UNSURE"))
+    }
 }

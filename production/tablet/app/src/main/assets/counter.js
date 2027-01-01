@@ -43,7 +43,7 @@
   const pending = new Map(); let serial = 0, polling = null, returnTimer = null, revision = 0;
   // Spoken digit by digit, so a recorded 26-490 never has its dash read out.
   const spell = number => String(number || '').replace(/[^0-9]/g, '').split('').join(' ');
-  const state = { step: 'home', flow: 'lookup', digits: '', selected: null, worker: '', workers: [], sound: true, spoken: '', matches: [], event: null, history: [], checkStartedAt: 0 };
+  const state = { step: 'home', flow: 'lookup', digits: '', asked: false, selected: null, worker: '', workers: [], sound: true, spoken: '', matches: [], event: null, history: [], checkStartedAt: 0 };
   window.counterCanReturn = () => state.step !== 'busy' && !touchTap;
   window.counterReply = function (id, json) {
     const request = pending.get(id); if (!request) return; pending.delete(id);
@@ -104,7 +104,7 @@
   }
   function clearTimers() { clearInterval(polling); polling = null; clearTimeout(returnTimer); returnTimer = null; }
   function home() {
-    ++revision; clearTimers(); state.step = 'home'; state.digits = ''; state.selected = null; state.worker = ''; state.event = null; state.history = [];
+    ++revision; clearTimers(); state.step = 'home'; state.digits = ''; state.asked = false; state.selected = null; state.worker = ''; state.event = null; state.history = [];
     state.spoken = ''; root.querySelector('.sf-listen').disabled = true; voiceNote('');
     root.querySelector('.sf-speech').hidden = true; render();
   }
@@ -187,7 +187,7 @@
     fragment.querySelector('.sf-today').textContent = today(); return fragment;
   }
   async function find() {
-    const rev = ++revision; const number = state.digits;
+    const rev = ++revision; const number = state.digits; state.asked = true;
     state.spoken = ''; root.querySelector('.sf-listen').disabled = true; voiceNote('');
     change('busy');
     try {
@@ -224,9 +224,12 @@
     const phoneMode = state.flow === 'lookup'; input.maxLength = 9; input.value = state.digits;
     enter.firstChild.textContent = phoneMode ? 'Find' : 'Enter';
     input.placeholder = '········'; input.setAttribute('aria-label', phoneMode ? 'Receipt number or last four phone digits' : 'Receipt number');
+    // 141 (Art, December 31): a number that was already searched stays to be read, corrected or searched again, but the next digit
+    // starts a new number. It used to be added to the old one (2618 then 262104), and nothing was found until somebody pressed Clear.
+    const fresh = value => { const old = state.digits, again = state.asked; state.asked = false; return again && value.length > old.length && value.startsWith(old) ? value.slice(old.length) : value; };
     const sync = () => { state.digits = input.value.replace(/[^0-9]/g, '').slice(0, 9); input.value = state.digits; enter.disabled = state.digits.length < 3; };
-    input.oninput = sync; input.onkeydown = event => { if (event.key === 'Enter' && !enter.disabled) find(); };
-    const press = key => { input.value = key === 'clear' ? '' : key === 'delete' ? input.value.slice(0, -1) : input.value + key; sync(); };
+    input.oninput = () => { input.value = fresh(input.value); sync(); }; input.onkeydown = event => { if (event.key === 'Enter' && !enter.disabled) find(); };
+    const press = key => { input.value = key === 'clear' ? '' : key === 'delete' ? input.value.slice(0, -1) : fresh(input.value + key); state.asked = false; sync(); };
     // A light tap counts once, on release inside the same key (owner 11-02: keys needed a deliberate press). Android
     // drops the click when a finger moves a few pixels; here a small wobble still counts, a drag off the key or a
     // cancelled touch never types, and the click that follows a counted tap is ignored (no double digit).
@@ -365,7 +368,7 @@
   // Tapping a row opens that receipt's card after a fresh read of the lists: it marks nothing and sends nothing. Picked up / Not
   // picked up stay the card's own two buttons. A search that found no receipt just searches again.
   async function reopen(entry) {
-    clearTimers(); state.flow = 'lookup'; state.digits = entry.last4; state.selected = null;
+    clearTimers(); state.flow = 'lookup'; state.digits = entry.last4; state.asked = true; state.selected = null;
     if (!entry.receipt) { find(); return; }
     const rev = ++revision; state.spoken = ''; root.querySelector('.sf-listen').disabled = true; voiceNote(''); change('busy');
     try {
@@ -428,7 +431,7 @@
     phone.classList.toggle('sf-payment-due', !!state.selected && state.selected.pay === 'DUE' && !['home', 'keypad', 'matches'].includes(step));
     if (step === 'home') {
       body.replaceChildren(clone('sf-home-screen'));
-      body.querySelectorAll('[data-go]').forEach(button => button.onclick = () => { ++revision; clearTimers(); state.flow = button.dataset.go; state.digits = ''; change('keypad'); });
+      body.querySelectorAll('[data-go]').forEach(button => button.onclick = () => { ++revision; clearTimers(); state.flow = button.dataset.go; state.digits = ''; state.asked = false; change('keypad'); });
       shown = ''; clearInterval(polling); polling = setInterval(loadOverview, 5000); loadOverview();
     } else if (step === 'keypad') {
       body.replaceChildren(clone('sf-keypad-screen')); body.querySelector('.sf-keypad-heading').textContent = state.flow === 'report' ? 'Please enter receipt number' : 'Receipt number or last 4 phone digits';
