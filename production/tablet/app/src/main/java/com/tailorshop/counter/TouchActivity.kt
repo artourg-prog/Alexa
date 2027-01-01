@@ -621,58 +621,43 @@ class TouchActivity : Activity() {
             problem = if (t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "touch-${++utterance}") == TextToSpeech.ERROR)
                 "Voice playback failed — text only." else "Chosen voice unavailable — played with the phone's default voice."
         }
-        if (male && pick == null) problem = "No male English voice installed or chosen — played with the phone's default English voice. Choose one in Settings → Due voice."
         val audio = getSystemService(AudioManager::class.java)
         if (audio != null && audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) problem = (problem?.let { "$it " } ?: "") + "Media volume is off."
         return problem
     }
 
-    /** Owner picks the male English voice for DUE announcements after hearing it (no gender metadata exists). */
-    private fun chooseDueVoice() {
-        val t = tts?.takeIf { voiceReady } ?: run { AlertDialog.Builder(this).setMessage("Voice engine unavailable.").setPositiveButton("Close", null).showDialog(); return }
-        val english = options(t).filter { it.first.language == "en" && it.first.installed }.sortedBy { it.first.name }
-        if (english.isEmpty()) { AlertDialog.Builder(this).setMessage("No English voices are installed on this phone.").setPositiveButton("Close", null).showDialog(); return }
-        val names = english.map { it.first.name + if (it.first.network) " (online)" else "" }.toTypedArray()
-        var picked = -1
-        AlertDialog.Builder(this).setTitle("Due voice · tap to hear, then Save").setSingleChoiceItems(names, english.indexOfFirst {
-            it.first.name == getSharedPreferences("voice", MODE_PRIVATE).getString("maleVoice-en", null) }) { _, which ->
-            picked = which; t.setPitch(1f); t.language = Locale.US; t.voice = english[which].second
-            t.speak("Receipt 1 2 3 4 5. Outstanding balance due: 40 dollars.", TextToSpeech.QUEUE_FLUSH, null, "touch-preview")
-        }.setPositiveButton("Save as male voice") { _, _ ->
-            if (picked >= 0) getSharedPreferences("voice", MODE_PRIVATE).edit().putString("maleVoice-en", english[picked].first.name).apply()
-        }.setNegativeButton("Cancel", null).showDialog()
-    }
-
+    /** settings-same-v1: the page is [SettingsPage]; here is what its tiles and rows do. */
     private fun settings() {
-        AlertDialog.Builder(this).setTitle("Sofia ${Updater.versionName(this)}")
-            .setItems(arrayOf("Check for update", "Refresh orders", "Pending work", "Repeat announcement", "Due voice (male English)", "Find history", "Restore connection")) { _, which ->
-                when (which) {
-                    0 -> {
-                        val box = AlertDialog.Builder(this).setTitle("Sofia update").setMessage("Checking…").setPositiveButton("Close", null).showDialog()
-                        updating.execute {
-                            val result = runCatching { Updater.checkAndInstall(this) { message -> main.post { if (!destroyed) box.setMessage(message) } } }
-                                .getOrElse { Updater.failureText(it) }
-                            main.post { if (!destroyed) box.setMessage(result) }
-                        }
-                    }
-                    1 -> reads.execute { runCatching { refreshLists() } }
-                    2 -> {
-                        val q = queueJson()
-                        AlertDialog.Builder(this).setTitle("Pending work")
-                            .setMessage("Work processing: ${q.optInt("work")}\nPickup confirmations: ${q.optInt("pickups")}\n\n${q.optString("warning")}")
-                            .setPositiveButton("Close", null).showDialog()
-                    }
-                    3 -> speak(lastSpoken, lastMale, lastEnglish)?.let(::voiceProblem)
-                    4 -> chooseDueVoice()
-                    5 -> AlertDialog.Builder(this).setTitle("Find history")
-                        .setMessage(findLog.history().joinToString("\n\n", transform = FindLog::historyLine).ifEmpty { "No searches kept yet." })
-                        .setPositiveButton("Close", null).showDialog()
-                    6 -> startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
-                        addCategory(android.content.Intent.CATEGORY_OPENABLE)
-                        type = "*/*"
-                    }, 710)
-                }
-            }.setNegativeButton("Close", null).showDialog()
+        val availability = com.tailoring24.updates.UpdateAvailability::waiting
+        fun box(title: String, words: String) { AlertDialog.Builder(this).setTitle(title).setMessage(words).setPositiveButton("Close", null).showDialog() }
+        fun pending() = queueJson().let { q -> box("Pending work", "Work processing: ${q.optInt("work")}\nPickup confirmations: ${q.optInt("pickups")}\n\n${q.optString("warning")}") }
+        SettingsPage(this, object : SettingsPage.Acts {
+            override fun waiting(): String = queueJson().let { q -> val n = q.optInt("work") + q.optInt("pickups")
+                if (n > 0) "$n waiting" else if (q.optString("warning").isNotEmpty()) "Needs a look" else "" }
+            override fun showWaiting() = pending()
+            override fun known(): String? = availability(this@TouchActivity)?.let { SettingsPage.ready(it.version) }
+            override fun look(shown: (String, Boolean) -> Unit) = updating.execute {
+                val offer = runCatching { Updater.look(this@TouchActivity) }.getOrNull()
+                if (offer != null) com.tailoring24.updates.UpdateAvailability.accept(applicationContext, offer)
+                main.post { if (!destroyed) known().let { k -> shown(k ?: if (offer != null) SettingsPage.UP_TO_DATE else SettingsPage.NO_ANSWER, k != null) } }
+            }
+            override fun install(shown: (String, Boolean) -> Unit) = updating.execute {
+                fun say(words: String, done: Boolean) { main.post { if (!destroyed) shown(words, done) } }
+                say(runCatching { Updater.checkAndInstall(this@TouchActivity) { say(it, false) } }.getOrElse { Updater.failureText(it) }, true)
+            }
+            override fun lastSent(): String = Diagnostics.lastLine(Diagnostics.lastSent(this@TouchActivity), SettingsPage::moment)
+            override fun send(shown: (String) -> Unit) = updating.execute {
+                val words = Diagnostics.send(this@TouchActivity, SettingsPage::moment); main.post { if (!destroyed) shown(words) } }
+            override fun setup() = listOf<Triple<String, String, () -> Unit>>(
+                Triple("Refresh orders", "Reads the orders again") { reads.execute { runCatching { refreshLists() } }; Unit },
+                Triple("Pending work", "Saves and pickups not confirmed yet") { pending() },
+                Triple("Repeat announcement", "Says the last one again") { speak(lastSpoken, lastMale, lastEnglish)?.let(::voiceProblem); Unit },
+                Triple("Find history", "The searches kept on this device") {
+                    box("Find history", findLog.history().joinToString("\n\n", transform = FindLog::historyLine).ifEmpty { "No searches kept yet." }) },
+                Triple("Restore connection", "For a new device: its connection file") {
+                    startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(android.content.Intent.CATEGORY_OPENABLE); type = "*/*" }, 710) })
+        }).open()
     }
 
     override fun onActivityResult(request: Int, result: Int, data: android.content.Intent?) {

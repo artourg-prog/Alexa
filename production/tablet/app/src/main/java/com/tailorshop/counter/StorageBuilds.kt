@@ -25,6 +25,8 @@ class StorageBuilds(
     companion object {
         const val APP = "sofia"
         const val MAX_REASKS = 3
+        private const val NOT_NEWER = "not newer"
+        private const val NONE = "nothing published"
         fun sha256(b: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
         fun sha256(f: File): String = MessageDigest.getInstance("SHA-256").let { md ->
             f.inputStream().use { s -> val buf = ByteArray(1 shl 16); while (true) { val n = s.read(buf); if (n < 0) break; md.update(buf, 0, n) } }
@@ -37,6 +39,9 @@ class StorageBuilds(
 
     /** A newer build the database offers for this channel, or null (→ Drive). */
     fun offer(installed: Long): JSONObject? = try { ask(installed)?.takeIf { usable(it, installed) } } catch (e: Exception) { why("no answer: ${e.javaClass.simpleName}") }
+
+    /** The last [offer] was answered, and there is nothing newer: not the same as no answer. */
+    val nothingNewer: Boolean get() = lastReason == NOT_NEWER || lastReason == NONE
 
     /**
      * Downloads the newer build into [apk] and returns its answer (versionCode, versionName, size, sha256) for [Updater]'s checks,
@@ -89,8 +94,8 @@ class StorageBuilds(
     private fun usable(m: JSONObject, installed: Long): Boolean {
         if (!m.optBoolean("ok", false)) return why("refused: ${m.optString("error")}") != null
         if (m.optString("channel") != channel) return why("answer for channel '${m.optString("channel")}'") != null // the other tablet's build
-        if (m.optBoolean("none", false)) return why("nothing published") != null
-        if (m.optLong("versionCode", 0L) <= installed) return why("not newer") != null
+        if (m.optBoolean("none", false)) return why(NONE) != null
+        if (m.optLong("versionCode", 0L) <= installed) return why(NOT_NEWER) != null
         val parts = m.optJSONArray("parts"); val links = m.optJSONArray("links")
         if (parts == null || links == null || parts.length() == 0 || parts.length() != links.length()) return why("pieces and links don't match") != null
         val sums = m.optJSONArray("partSha256")

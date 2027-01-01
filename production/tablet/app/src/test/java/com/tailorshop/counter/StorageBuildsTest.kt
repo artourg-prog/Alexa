@@ -139,4 +139,10 @@ class StorageBuildsTest {
         assertNull(b.offer(109))
         assertTrue(b.lastReason.startsWith("no answer"))
     }
+    /** Settings says "Up to date" only after an answer. */
+    @Test fun nothingNewerIsNotTheSameAsNoAnswer() {
+        val b = builds(); assertNull(b.offer(110)); assertTrue(b.nothingNewer)
+        assertNotNull(b.offer(109)); assertFalse(b.nothingNewer)
+        approved = null; assertNull(b.offer(110)); assertFalse(b.nothingNewer)
+    }
 }

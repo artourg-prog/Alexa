@@ -78,6 +78,12 @@ class DirectScan(
             Direct(ctx.applicationContext.filesDir, wire = http.wire(), pass = { d.approvedPass() })
         }
 
+        /** 137: the problem report's calls (033, 116): same device and pass. Null when this build has no address. */
+        fun support(ctx: Context): Pair<() -> String?, (String, JSONObject) -> String>? = if (!on()) null else {
+            val d = shared(ctx)
+            Pair({ d.approvedPass() }, { f, b -> post(f, b, 20_000) })
+        }
+
         /** App updates from the database's storage (StorageBuilds): same device and pass. Null when this build has no address. */
         fun storageBuilds(ctx: Context, channel: String): StorageBuilds? = if (!on()) null else {
             val d = shared(ctx)

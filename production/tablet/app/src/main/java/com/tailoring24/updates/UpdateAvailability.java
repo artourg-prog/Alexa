@@ -49,6 +49,8 @@ public final class UpdateAvailability {
             .setContentIntent(tap).setOnlyAlertOnce(true).setShowWhen(false).setAutoCancel(false).setCategory(Notification.CATEGORY_STATUS).build());}
         catch(SecurityException ignored){/* In-app fallback on the next resume; never break working screens. */}
     }
+    /** Settings: the newer version already known here, or null. */
+    public static Offer waiting(Context c){clearInstalled(c);return fetchedNewer(c);}
     static void check(Context c)throws Exception{
         if(!online(c))return;
         Offer offer=fetch(c);if(offer==null)return;accept(c,offer);

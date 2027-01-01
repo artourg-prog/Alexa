@@ -213,6 +213,29 @@ public final class OperationTrace {
         }
     }
 
+    /** Bounded support export from structured events only; never reads logcat, settings or customer fields. */
+    public static org.json.JSONArray supportEvents() throws IOException, JSONException {
+        java.util.ArrayDeque<JSONObject> kept=new java.util.ArrayDeque<>();File dir=directory;if(dir==null)return new org.json.JSONArray();
+        long oldest=System.currentTimeMillis()-24L*60*60*1000;
+        for(String name:new String[]{"operations.previous.jsonl","operations.jsonl"}){
+            File f=new File(dir,name);if(!f.isFile()||f.length()>3L*1024*1024)continue;
+            try(java.io.BufferedReader r=new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(f),StandardCharsets.UTF_8))){
+                String line;while((line=r.readLine())!=null){
+                    if(line.length()>16384)continue;
+                    try{
+                        JSONObject raw=new JSONObject(line);if(raw.optLong("at_ms")<oldest)continue;
+                        JSONObject e=new JSONObject().put("at",raw.optLong("at_ms")).put("stage",token(raw.optString("stage")))
+                                .put("outcome",token(raw.optString("outcome"))).put("ref",reference(raw.optString("ref"))).put("value",raw.optLong("value"));
+                        JSONObject metrics=raw.optJSONObject("metrics"),safe=new JSONObject();
+                        if(metrics!=null){java.util.Iterator<String> keys=metrics.keys();int count=0;while(keys.hasNext()&&count++<16){String k=keys.next();Object value=metrics.opt(k);if(k.matches("[a-zA-Z0-9_]{1,48}")&&value instanceof Number)safe.put(k,((Number)value).longValue());}}
+                        e.put("metrics",safe);kept.addLast(e);if(kept.size()>300)kept.removeFirst();
+                    }catch(JSONException ignored){ }
+                }
+            }
+        }
+        return new org.json.JSONArray(kept);
+    }
+
     private static String token(String value) {
         return value.matches("[a-zA-Z0-9_-]{1,48}") ? value : "unknown";
     }

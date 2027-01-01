@@ -99,6 +99,15 @@ object Updater {
         return com.tailoring24.updates.UpdateAvailability.Offer(code, manifest.optString("versionName"))
     }
 
+    /** Settings: what is there, before anything is pressed. Code 0 = surely nothing newer; null = no answer. Downloads nothing. */
+    fun look(ctx: Context): com.tailoring24.updates.UpdateAvailability.Offer? {
+        storage(ctx)?.let { s ->
+            s.offer(installedVersion(ctx))?.let { return com.tailoring24.updates.UpdateAvailability.Offer(it.getLong("versionCode"), it.optString("versionName")) }
+            if (s.nothingNewer) return com.tailoring24.updates.UpdateAvailability.Offer(0, "")
+        }
+        return peekUpdate(ctx)
+    }
+
     /** Network: call off the main thread. Returns a short plain-words result; throws [Failed] naming the step. */
     @Synchronized
     fun checkAndInstall(ctx: Context, onProgress:(String)->Unit = {}): String {
