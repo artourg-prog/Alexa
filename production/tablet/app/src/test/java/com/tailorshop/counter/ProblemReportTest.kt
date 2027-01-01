@@ -80,4 +80,7 @@ class ProblemReportTest {
         for (x in listOf(ProblemReport.Result.LATER, ProblemReport.Result.WAITING, ProblemReport.Result.NOTHING, null)) assertFalse(Diagnostics.words(x, 1, at).startsWith("Sent"))
         assertEquals("Not sent yet", Diagnostics.lastLine(0, at)); assertEquals("Last sent 3:20 AM", Diagnostics.lastLine(1, at))
     }
+    @Test fun theDatesAreShopTimeAndTheSameWordsAsInEveryProgram() {
+        assertEquals("Installed version 143\nInstalled Jan 1, 2027, 4:10 AM", SettingsPage.head("143", java.time.Instant.parse("2027-01-01T12:10:00Z").toEpochMilli()))
+    }
 }

@@ -635,7 +635,7 @@ class TouchActivity : Activity() {
             override fun waiting(): String = queueJson().let { q -> val n = q.optInt("work") + q.optInt("pickups")
                 if (n > 0) "$n waiting" else if (q.optString("warning").isNotEmpty()) "Needs a look" else "" }
             override fun showWaiting() = pending()
-            override fun known(): String? = availability(this@TouchActivity)?.let { SettingsPage.ready(it.version) }
+            override fun known(): String? = availability(this@TouchActivity)?.let { SettingsPage.READY }
             override fun look(shown: (String, Boolean) -> Unit) = updating.execute {
                 val offer = runCatching { Updater.look(this@TouchActivity) }.getOrNull()
                 if (offer != null) com.tailoring24.updates.UpdateAvailability.accept(applicationContext, offer)

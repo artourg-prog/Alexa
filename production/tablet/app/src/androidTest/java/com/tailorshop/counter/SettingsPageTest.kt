@@ -25,7 +25,7 @@ class SettingsPageTest {
         override fun look(shown: (String, Boolean) -> Unit) { looked++; lookSays = shown }
         override fun known() = newer
         override fun install(shown: (String, Boolean) -> Unit) { installs++; installSays = shown }
-        override fun lastSent() = "Last sent January 1, 3:20 AM"
+        override fun lastSent() = "Last sent Jan 1, 2027, 3:20 AM"
         override fun send(shown: (String) -> Unit) { sends++; sendSays = shown }
         override fun setup() = listOf(Triple("Refresh orders", "Reads the orders again") { refreshed++; Unit })
     }
@@ -43,14 +43,14 @@ class SettingsPageTest {
             open(); assertEquals("looked at once, before any tap", 1, looked); assertTrue("Checking…" in said(d))
             tap(d, "Update"); assertEquals("one look at a time", 1, looked); assertEquals(0, installs)
             ins.runOnMainSync { lookSays!!("Up to date", false) }; picture("up-to-date")
-            val first = said(d); assertEquals(listOf("Settings", first[1], "Update", "Up to date", "Send diagnostics", "Last sent January 1, 3:20 AM", "Close"), first); assertTrue(first[1].startsWith("Version "))
+            val first = said(d); assertEquals(listOf("Sofia · Settings", first[1], "Update", "Up to date", "Send diagnostics", "Last sent Jan 1, 2027, 3:20 AM", "Close"), first); assertTrue(first[1].startsWith("Installed version "))
             tap(d, "Update"); assertEquals(2, looked); assertEquals("nothing newer: a tap looks again, installs nothing", 0, installs)
-            newer = SettingsPage.ready("144"); ins.runOnMainSync { lookSays!!(newer!!, true) }; picture("ready")
+            newer = SettingsPage.READY; ins.runOnMainSync { lookSays!!(newer!!, true) }; picture("ready")
             tap(d, "Update"); ins.runOnMainSync { installSays!!("Downloading update · 10%", false) }; tap(d, "Update"); assertEquals("a second tap doesn't start a second download", 1, installs)
             ins.runOnMainSync { installSays!!("Update failed: file damaged", true) }; assertTrue("Update failed: file damaged" in said(d)); tap(d, "Update"); assertEquals(2, installs)
-            tap(d, "Send diagnostics"); tap(d, "Send diagnostics"); assertEquals(1, sends); assertTrue("Sending…" in said(d)); ins.runOnMainSync { sendSays!!("Sent January 1, 3:25 AM") }; assertTrue("Sent January 1, 3:25 AM" in said(d))
-            ins.runOnMainSync { views(d.window!!.decorView).first { it is TextView && it.text.startsWith("Version ") }.performLongClick() }; assertTrue("Setup" in said(d))
-            tap(d, "Refresh orders"); assertEquals(1, refreshed); tap(d, "Back"); assertTrue("Settings" in said(d)); tap(d, "Close"); assertFalse(d.isShowing)
+            tap(d, "Send diagnostics"); tap(d, "Send diagnostics"); assertEquals(1, sends); assertTrue("Sending…" in said(d)); ins.runOnMainSync { sendSays!!("Sent Jan 1, 2027, 3:25 AM") }; assertTrue("Sent Jan 1, 2027, 3:25 AM" in said(d))
+            ins.runOnMainSync { views(d.window!!.decorView).first { it is TextView && it.text.startsWith("Installed version ") }.performLongClick() }; assertTrue("Setup" in said(d))
+            tap(d, "Refresh orders"); assertEquals(1, refreshed); tap(d, "Back"); assertTrue("Sofia · Settings" in said(d)); tap(d, "Close"); assertFalse(d.isShowing)
             wait = "2 waiting"; open(); assertTrue("Pending work" in said(d)); picture("waiting"); tap(d, "Close")
         } finally { ins.runOnMainSync { a.finish() } }
     }

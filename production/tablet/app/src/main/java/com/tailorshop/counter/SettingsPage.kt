@@ -9,8 +9,9 @@ import android.widget.TextView
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
-/** settings-same-v1 (Art, 2027-01-01): version and install date, then tiles, as in Receipts. What a device needs once, or only a builder
+/** settings-same-v1 (Art, 2027-01-01), the same words in every program: version and install date, then tiles, as in Receipts. What a device needs once, or only a builder
  *  asks for, is behind a long press on the version. */
 class SettingsPage(private val activity: Activity, private val acts: Acts) {
     interface Acts {
@@ -30,14 +31,14 @@ class SettingsPage(private val activity: Activity, private val acts: Acts) {
     }
 
     companion object {
-        private fun f(pattern: String, ms: Long) = SimpleDateFormat(pattern, Locale.US).format(Date(ms))
-        fun day(ms: Long): String = f("MMMM d, yyyy", ms)
-        fun moment(ms: Long): String = f("MMMM d, h:mm a", ms)
-        fun head(version: String, installed: Long): String = "Version $version\nInstalled ${day(installed)}"
+        private fun f(pattern: String, ms: Long) = SimpleDateFormat(pattern, Locale.US).apply { timeZone = TimeZone.getTimeZone("America/Los_Angeles") }.format(Date(ms))
+        /** Shop time, as in every program: "Jan 1, 2027, 4:10 AM". */
+        fun moment(ms: Long): String = f("MMM d, yyyy, h:mm a", ms)
+        fun head(version: String, installed: Long): String = "Installed version $version\nInstalled ${moment(installed)}"
         const val CHECKING = "Checking…"
         const val UP_TO_DATE = "Up to date"
         const val NO_ANSWER = "Couldn't check. Tap to try again."
-        fun ready(version: String): String = if (version.isEmpty()) "A new version is ready. Tap to install it." else "Version $version is ready. Tap to install it."
+        const val READY = "A new version is ready. Tap to install it."
     }
 
     private val look = SettingsLook(activity, false)
@@ -54,7 +55,7 @@ class SettingsPage(private val activity: Activity, private val acts: Acts) {
     fun open(): Dialog { first(); TabletBars.show(dialog); return dialog }
 
     private fun first() {
-        val page = look.page(); look.title(page, "Settings")
+        val page = look.page(); look.title(page, "Sofia · Settings")
         val info = activity.packageManager.getPackageInfo(activity.packageName, 0)
         look.version(page, head(Updater.versionName(activity), info.lastUpdateTime)).setOnLongClickListener { setup(); true }
 
