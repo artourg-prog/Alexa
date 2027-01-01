@@ -59,7 +59,9 @@ class TouchUiTest {
         val rows = listOf(listOf("Receipt #", "Customer", "Phone", "M.T.", "Payment Type", "Total"), listOf("48321", "Synthetic", "0000005678", "Andrei", "Cash", "45.00"))
         ins.runOnMainSync {
             set(a, "finishes", f); set(a, "pickups", p); set(a, "sheets", Sheets(File(dir, "missing"), reader = { rows }))
-            set(a, "orders", Lookup.parseOrders(rows)); set(a, "loadedAt", System.currentTimeMillis()); web(a).reload()
+            // 141: the lists live in ListReads since 0.83; read now and current
+            val sync = listOf(listOf("last_success_at", java.time.OffsetDateTime.now().toString()), listOf("sync_state", "CONNECTED"))
+            set(a, "lists", ListReads({ Sheets.Lists(rows, null, null, sync) })); web(a).reload()
         }
         waitFor(a, "!!document.querySelector('.sf-home-actions')")
         waitFor(a, "document.fonts.check('88px \"Great Vibes\"')")
